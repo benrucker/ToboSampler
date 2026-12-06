@@ -20,8 +20,8 @@ Please send questions or bug reports through [Issues](https://github.com/tobokeg
 
 ## Demo
 
-- YouTube: (link to come)
-- niconico: (link to come)
+- YouTube: https://youtu.be/-zZgzf4ap80
+- niconico: https://www.nicovideo.jp/watch/sm47130871
 
 ## Requirements
 

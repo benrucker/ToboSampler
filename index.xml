@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="ToboSampler">
+  <category name="Instruments">
+    <reapack name="ToboSampler.jsfx" type="effect" desc="TOBO SAMPLER">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi A sampler for YTPMV and oto-MAD videos with video sync (based on OtoSampler by tempma1n)\par}]]></description>
+        <link rel="website">https://github.com/tobokegao/ToboSampler</link>
+      </metadata>
+      <version name="0.1.0" author="Tobokegao" time="2026-12-06T11:12:42Z">
+        <source file="ToboSampler.jsfx" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/ToboSampler.jsfx</source>
+        <source file="gfx/bg2_120.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_120.png</source>
+        <source file="gfx/bg2_140.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_140.png</source>
+        <source file="gfx/bg2_160.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_160.png</source>
+        <source file="gfx/bg2_180.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_180.png</source>
+        <source file="gfx/bg2_200.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_200.png</source>
+        <source file="gfx/bg2_220.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_220.png</source>
+        <source file="gfx/bg2_240.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_240.png</source>
+        <source file="gfx/bg2_260.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_260.png</source>
+        <source file="gfx/bg2_280.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_280.png</source>
+        <source file="gfx/bg2_300.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_300.png</source>
+        <source file="gfx/bg2_320.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_320.png</source>
+        <source file="gfx/bg2_340.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_340.png</source>
+        <source file="gfx/bg2_360.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_360.png</source>
+        <source file="gfx/bg2_380.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_380.png</source>
+        <source file="gfx/bg2_400.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2_400.png</source>
+        <source file="gfx/bg2kb_120.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_120.png</source>
+        <source file="gfx/bg2kb_140.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_140.png</source>
+        <source file="gfx/bg2kb_160.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_160.png</source>
+        <source file="gfx/bg2kb_180.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_180.png</source>
+        <source file="gfx/bg2kb_200.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_200.png</source>
+        <source file="gfx/bg2kb_220.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_220.png</source>
+        <source file="gfx/bg2kb_240.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_240.png</source>
+        <source file="gfx/bg2kb_260.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_260.png</source>
+        <source file="gfx/bg2kb_280.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_280.png</source>
+        <source file="gfx/bg2kb_300.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_300.png</source>
+        <source file="gfx/bg2kb_320.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_320.png</source>
+        <source file="gfx/bg2kb_340.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_340.png</source>
+        <source file="gfx/bg2kb_360.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_360.png</source>
+        <source file="gfx/bg2kb_380.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_380.png</source>
+        <source file="gfx/bg2kb_400.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg2kb_400.png</source>
+        <source file="gfx/bg_120.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_120.png</source>
+        <source file="gfx/bg_140.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_140.png</source>
+        <source file="gfx/bg_160.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_160.png</source>
+        <source file="gfx/bg_180.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_180.png</source>
+        <source file="gfx/bg_200.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_200.png</source>
+        <source file="gfx/bg_220.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_220.png</source>
+        <source file="gfx/bg_240.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_240.png</source>
+        <source file="gfx/bg_260.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_260.png</source>
+        <source file="gfx/bg_280.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_280.png</source>
+        <source file="gfx/bg_300.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_300.png</source>
+        <source file="gfx/bg_320.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_320.png</source>
+        <source file="gfx/bg_340.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_340.png</source>
+        <source file="gfx/bg_360.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_360.png</source>
+        <source file="gfx/bg_380.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_380.png</source>
+        <source file="gfx/bg_400.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bg_400.png</source>
+        <source file="gfx/bgkb_120.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_120.png</source>
+        <source file="gfx/bgkb_140.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_140.png</source>
+        <source file="gfx/bgkb_160.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_160.png</source>
+        <source file="gfx/bgkb_180.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_180.png</source>
+        <source file="gfx/bgkb_200.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_200.png</source>
+        <source file="gfx/bgkb_220.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_220.png</source>
+        <source file="gfx/bgkb_240.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_240.png</source>
+        <source file="gfx/bgkb_260.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_260.png</source>
+        <source file="gfx/bgkb_280.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_280.png</source>
+        <source file="gfx/bgkb_300.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_300.png</source>
+        <source file="gfx/bgkb_320.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_320.png</source>
+        <source file="gfx/bgkb_340.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_340.png</source>
+        <source file="gfx/bgkb_360.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_360.png</source>
+        <source file="gfx/bgkb_380.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_380.png</source>
+        <source file="gfx/bgkb_400.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/bgkb_400.png</source>
+        <source file="gfx/tbk_120.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_120.png</source>
+        <source file="gfx/tbk_140.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_140.png</source>
+        <source file="gfx/tbk_160.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_160.png</source>
+        <source file="gfx/tbk_180.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_180.png</source>
+        <source file="gfx/tbk_200.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_200.png</source>
+        <source file="gfx/tbk_220.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_220.png</source>
+        <source file="gfx/tbk_240.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_240.png</source>
+        <source file="gfx/tbk_260.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_260.png</source>
+        <source file="gfx/tbk_280.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_280.png</source>
+        <source file="gfx/tbk_300.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_300.png</source>
+        <source file="gfx/tbk_320.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_320.png</source>
+        <source file="gfx/tbk_340.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_340.png</source>
+        <source file="gfx/tbk_360.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_360.png</source>
+        <source file="gfx/tbk_380.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_380.png</source>
+        <source file="gfx/tbk_400.png" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/gfx/tbk_400.png</source>
+        <source file="LICENSE_Saike_filters.txt" type="effect">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/LICENSE_Saike_filters.txt</source>
+        <source file="ToboSampler_video_sync.lua" type="script" main="main">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/ToboSampler_video_sync.lua</source>
+        <source file="ToboSampler_render_video.lua" type="script" main="main">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/ToboSampler_render_video.lua</source>
+        <source file="ToboSampler_sync_at_startup.lua" type="script" main="main">https://github.com/tobokegao/ToboSampler/raw/v0.1.0/ToboSampler_sync_at_startup.lua</source>
+      </version>
+    </reapack>
+  </category>
+</index>

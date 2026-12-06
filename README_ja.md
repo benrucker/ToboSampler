@@ -20,8 +20,8 @@ tempma1nさんの[OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2（AGP
 
 ## デモ
 
-- YouTube:（あとで載せます）
-- ニコニコ動画:（あとで載せます）
+- YouTube: https://youtu.be/-zZgzf4ap80
+- ニコニコ動画: https://www.nicovideo.jp/watch/sm47130871
 
 ## 必要なもの
 
