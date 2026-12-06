@@ -282,6 +282,9 @@ SXA = SXM + 1024; SXW = SXA + 8192;   // (the frame's autocorrelation, complex S
 // holds it, and the 16 slots' positions / weights (live: VSW; the record row: VRP / VRW). In the scratch block's free end.
 GVS = SXW + 2056; GVU = GVS + NV * 48; VSW = GVU + 16; VRP = VSW + 16; VRW = VRP + 16; GVO = VRW + 16;   // (GVO: per video slot the grain holding it, vi * 48 + grain)
 gv_i = 0; loop(NV * 48, GVS[gv_i] = -1; gv_i += 1); memset(GVU, 0, 16);
+// MONO's key order (2026-12-07): per key the order it was pressed in (0 = never) and its velocity, so letting go of the
+// sounding key goes back to the newest key still down (KDOWN says which are down). In the scratch block's free end too.
+MKO = GVO + 16; MKV = MKO + 128; memset(MKO, 0, 256); mk_ser = 0;
 SPV0 = SPSC + 65536; SPVS = 8192; SPT0 = SPV0 + NV * SPVS; SPTS = 2056;
 SPQ0 = SPT0 + NV * SPTS; SPQS = 8192;   // (per voice: the last frame's spectrum, the next frame's phase reference)
 BIG0 = SPQ0 + NV * SPQS;
@@ -812,7 +815,7 @@ g_switch(1, 158.7, 278, 7, "LOOP", "SUSTAIN LOOP", "Repeats L to R on the wavefo
 g_switch(2, 470.4, 278, 12, "SPEED", "SPEED HOLD", "Keeps the playback length when the pitch changes", "");   // (2026-12-05, the user: 8 from the plate's curved edge, as LOOP and MONO; was 29)
 g_switch(3, 291, 320, 13, "FLATTEN", "PITCH FLATTEN", "Evens out pitch wobble in the voice", "");
 g_switch(4, 435, 320, 11, "FORMANT", "FORMANT HOLD", "Keeps the vowel colour when the pitch changes", "");
-g_switch(5, 1130, 278, 23, "MONO", "MONO", "A new note stops the previous one (GLIDE works either way)", "");
+g_switch(5, 1130, 278, 23, "MONO", "MONO", "A new note stops the previous one (GLIDE works either way)", "Letting go goes back to the most recent key still held");
 // (ARP, GRAIN: no word beside the switch, the plate's tag already says it (2026-12-01, the user); the tooltip names it)
 g_switch(6, 1130, 278, 26, "", "ARPEGGIATOR", "Plays the held keys one at a time", "While the project plays, the steps follow its beat grid");
 g_switch(7, 1130, 460, 28, "", "GRANULAR ENGINE", "Plays the sample as overlapping grains (instead of SPEED, FLATTEN and FORMANT)", "");
@@ -4460,12 +4463,19 @@ function key_on(note, vel) local(b) (
     arp_n == 0 && b[A_RTF] ? ( arp_reset(); arp_run = 0; );
     arp_phys += 1; arp_add(note, vel); arp_retrig_note = 1; arp_newnote = 1;
     b[A_THRU] ? note_on(note, vel);
-  ) : note_on(note, vel);
+  ) : ( mk_ser += 1; MKO[note] = mk_ser; MKV[note] = vel; note_on(note, vel); );
+);
+// MONO: letting go of the sounding key (a voice of it still gated, the pedal up) goes back to the newest key still down,
+// at that key's own velocity; note_on before the release, so LEGATO retunes the held voice and GLIDE slides from it
+function mono_back(note) local(i, v, k, best, snd) (
+  snd = 0; i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && v[F_NOTE] == note ? snd = 1; i += 1);
+  k = -1; best = 0; i = 0; loop(128, KDOWN[i] && i != note && MKO[i] > best ? ( k = i; best = MKO[i]; ); i += 1);
+  snd && k >= 0 ? note_on(k, MKV[k]);
 );
 function key_off(note) (
   p_arp && arp_trig_key(note) ? 0
   : p_arp ? ( arp_phys = max(0, arp_phys - 1); !arp_latched() ? arp_del(note); note_off_plain(note); )
-  : note_off(note);
+  : ( p_mono && !pedal_down ? mono_back(note); note_off(note); );
 );
 // CC64 while ARP is on holds the latch (p.262); let go, the keys no longer down leave
 function arp_pedal_set(down) local(i) (

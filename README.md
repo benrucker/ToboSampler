@@ -102,7 +102,7 @@ The menu above the engine panel chooses how the sample is played.
 - The tabs under the waveform (AMP, FILTER, PITCH, VIB, LFO 1 and LFO 2) show the envelopes, the vibrato and the LFOs. The envelopes have HOLD and curves.
 - LFO 1 and LFO 2: each one moves a target (pitch, volume, pan, cutoff, resonance, morph, the grain controls or the loop position), free or in time with the project, with a delay and a rise.
 - UNISON: up to 16 voices a note, with detune, stacking in octaves and fifths, width and blend.
-- PLAY: bend range, glide and mono.
+- PLAY: bend range, glide and mono. In mono, letting go of the key that is playing goes back to the most recent key still held, as on a mono synth.
 - In the options: POLY (up to 32 notes at once), STEAL (which note gives way), SAME NOTE and ANTI-ALIAS.
 
 ## Second page (MOD)
