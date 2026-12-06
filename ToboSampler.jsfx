@@ -4385,6 +4385,8 @@ function arp_pat_tick(b, inc, steplen) local(L, e0, len, pl, semis, p0, p1, cyc,
     );
   );
 );
+// a step is due when the step number changed, but not in the moment before the line of a step that already played early
+function arp_due(st, last, bpos) ( st != last && !(st == last - 1 && last * arp_stepbeats - bpos <= arp_tol * arp_stepbeats); );
 // every sample while ARP is on
 function arp_tick() local(b, steplen, bpos, bprev, st, i, j, alive, v, x) (
   arp_cnt += 1;
@@ -4405,6 +4407,9 @@ function arp_tick() local(b, steplen, bpos, bprev, st, i, j, alive, v, x) (
   b = ARPS + arp_slot * 48;
   arp_stepbeats = b[A_RMODE] ? max(0.0001, tempo / 60 / max(0.01, b[A_RHZ])) : arp_divbeats(b[A_RDIV]) * (b[A_TRIP] ? 2 / 3 : 1) * (b[A_DOT] ? 1.5 : 1);
   steplen = arp_stepbeats * 60 / max(1, tempo) * srate; arp_steplen = steplen;
+  // (a key on the sample just before a step's line -- the tempo's beats rarely fall on whole samples -- counts as that
+  //  step's: the first step plays at once, the next one waits for the line after; it played two steps at once, the user 2026-12-06)
+  arp_tol = clamp(0.005 * srate / max(1, steplen), 0.000001, 0.25);
   alive = arp_n > 0;
   alive ? (
     arp_dirty ? arp_build();
@@ -4413,7 +4418,7 @@ function arp_tick() local(b, steplen, bpos, bprev, st, i, j, alive, v, x) (
     arp_retrig_note && b[A_RTN] ? ( arp_reset(); arp_run = 0; );
     b[A_RTR] && floor(bpos / arp_divbeats(b[A_RTRDIV])) != floor(bprev / arp_divbeats(b[A_RTRDIV])) ? ( arp_reset(); arp_run = 0; b[A_VRT] ? arp_vel_restart(); );
     tb_ck = tb_src >= 0 && TBC[tb_src] >= 0.5; tb_lvs += (tb_lv - tb_lvs) * min(1, 2000 / srate); tb_evs += (tb_ev - tb_evs) * min(1, 2000 / srate);
-    tb_src >= 0 && !tb_ck ? ( st = floor(bpos / arp_stepbeats + 0.000001); !arp_run || st != arp_tlast ? ( arp_tlast = st; tbl_step(); ); );
+    tb_src >= 0 && !tb_ck ? ( st = floor(bpos / arp_stepbeats + 0.000001); !arp_run ? ( arp_tlast = floor(bpos / arp_stepbeats + arp_tol); tbl_step(); ) : arp_due(st, arp_tlast, bpos) ? ( arp_tlast = st; tbl_step(); ); );
     tb_ck && tb_t >= 0 && tb_rs_t >= 0 ? ( tb_ct += 1; x = tbl_grv(tb_src, tb_gi) * tbl_tickn(); tb_ct >= x ? ( tb_ct -= x; tb_gi += 1; tbl_step(); tb_tkc = x / tbl_grv(tb_src, tb_gi - 1) - 1; tbl_live(); ); );   // (TICKS: the next row; its first tick now, in tbl_fx)
     tb_src >= 0 && tb_t >= 0 ? tbl_fx();
     b[A_SHAPE] == 18 ? (
@@ -4423,8 +4428,8 @@ function arp_tick() local(b, steplen, bpos, bprev, st, i, j, alive, v, x) (
       : arp_pat_tick(b, arp_bps / arp_stepbeats, steplen);
     ) : (
       st = floor(bpos / arp_stepbeats + 0.000001);
-      !arp_run ? ( arp_run = 1; arp_last = st; arp_step(b, steplen); )      // the first key plays at once
-      : st != arp_last ? ( arp_last = st; arp_step(b, steplen); );
+      !arp_run ? ( arp_run = 1; arp_last = floor(bpos / arp_stepbeats + arp_tol); arp_step(b, steplen); )      // the first key plays at once
+      : arp_due(st, arp_last, bpos) ? ( arp_last = st; arp_step(b, steplen); );
     );
   ) : ( arp_free = 0; arp_run ? ( arp_run = 0; arp_release(); arp_reset(); ); );   // (stopped transport: RATE and the steps count from the first key)
   arp_retrig_note = 0; arp_newnote = 0;
