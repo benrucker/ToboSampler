@@ -1,73 +1,69 @@
-# TOBO SAMPLER
+# Bebo Sampler
 
-![TOBO SAMPLER](docs/screenshot.png)
+![Bebo Sampler](docs/bebo_sampler.png)
 
-[日本語](README_ja.md)
+Bebo Sampler is a VST3 sampler for Ableton Live 11 and later, made mainly for YTPMV (and oto-MAD) videos: load an audio or video file, play it from the keyboard, and the VIDEO dock in the plug-in window shows the part of the video that is playing. When the part is right, capture a pass of the song and export it as an MP4.
 
-TOBO SAMPLER is a REAPER JSFX sampler by Tobokegao, made mainly for YTPMV (and oto-MAD) videos: drop in an audio or video file, play it from the keyboard, and REAPER's Video window shows the part of the video that is playing.
-It started from [OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2 by tempma1n (AGPL-3.0), and has since diverged from it: it is not compatible with OtoSampler's sound or settings.
+It is a port of [TOBO SAMPLER](https://github.com/tobokegao/ToboSampler) 0.1.2 by Tobokegao, a JSFX sampler for REAPER, which itself started from [OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2 by tempma1n (AGPL-3.0).
+The sound is the original's: the plug-in runs the original's `ToboSampler.jsfx` inside itself, with its sound code unchanged. The panel has every control of the original in the same place, in a dark theme (the build changes only the panel's colours, pictures and a few texts).
+Live has no video window that a plug-in can drive, so the plug-in has a preview and an export of its own.
 
-- Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow the project tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
+- Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow Live's tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
-- Video: REAPER's Video window follows the part of the video the sampler is playing. Several notes can each get a cell of their own, and each new note can flip or turn its video. A script renders the project as a video.
+- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own, and each new note can flip or turn its video. A capture of a pass exports as an MP4 (H.264 + AAC).
 - A dot-matrix waveform with S, L and R flags, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
-The included scripts are mainly for video. Without them, TOBO SAMPLER still works as a normal sampler: drop a file onto its window and play notes (only the Open Sample button needs the video sync script).
+Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
 
-The original author did not make this version.
-Please send questions or bug reports through [Issues](https://github.com/tobokegao/ToboSampler/issues) in this repository, not to the original author.
+To use the sampler in REAPER, get the original from [tobokegao/ToboSampler](https://github.com/tobokegao/ToboSampler). This repository still holds the original's files as they were at 0.1.2, and [README_ja.md](README_ja.md) is the original's readme (in Japanese, for REAPER).
 
 ## Demo
+
+These show the original TOBO SAMPLER in REAPER. Bebo Sampler has the same sound and the same controls.
 
 - YouTube: https://youtu.be/-zZgzf4ap80
 - niconico: https://www.nicovideo.jp/watch/sm47130871
 
 ## Requirements
 
-- REAPER 6.74 or later. Tested with REAPER 7.86 on Windows 11 (other systems have not been tested).
-- For video: any video format REAPER can open. Tested formats: MP4, MOV, MKV, WebM and AVI.
+- Windows 10 or 11, 64-bit. There is no macOS build.
+- Ableton Live 11 or later. Tested with Live 11 Suite 11.3.43 on Windows 10. Other VST3 hosts should work, but only Live has been tested.
+- To build it: the Visual Studio 2022 Build Tools (with "Desktop development with C++"), Git, and Python 3 with Pillow, numpy and scipy.
 
 ## Installation
 
-### With ReaPack
+There is no download of the built plug-in yet: it is built from this repository. The three scripts are in the `vst3` folder.
 
-This requires [ReaPack](https://reapack.com/) in REAPER.
+1. Get the build tools listed under Requirements. For the Python packages: `pip install pillow numpy scipy`.
+2. In a command prompt, in the `vst3` folder, run:
 
-1. In REAPER, choose Extensions > ReaPack > Import repositories..., paste this URL and click OK:
-   `https://github.com/tobokegao/ToboSampler/raw/main/index.xml`
-2. Choose Extensions > ReaPack > Browse packages..., type `TOBO SAMPLER` in the Filter box, right-click the package, choose Install, and click Apply.
+       fetch_deps.cmd
+       build.cmd ToboSampler_VST3 Release
+       install.cmd
 
-ReaPack puts the plug-in in `Effects/ToboSampler/Instruments/` and the three scripts in `Scripts/ToboSampler/Instruments/`, and adds the scripts to the Action List.
+   - `fetch_deps.cmd` downloads JUCE, ysfx, FFmpeg and nasm into `vst3\deps` (about 430 MB).
+   - `build.cmd` builds `Bebo Sampler.vst3` in `vst3\build\Release\ToboSampler_artefacts\Release\VST3`. The dark theme is made from the original's panel during the build.
+   - `install.cmd` copies it to `C:\Program Files\Common Files\VST3` (Windows asks for administrator rights). Close Live first if the plug-in is loaded in it.
+3. In Live, open Preferences (Settings in Live 12) > Plug-Ins, turn on "Use VST3 Plug-In System Folders" and click Rescan.
+4. Bebo Sampler is in Live's browser under Plug-Ins > VST3 > Bebo.
 
-### Manual installation
-
-1. Download the ZIP file from [Releases](https://github.com/tobokegao/ToboSampler/releases/latest).
-2. In REAPER, choose Options > Show REAPER resource path in explorer/finder...
-3. Copy the `Effects` and `Scripts` folders from the ZIP file into the folder that opens, merging them with the existing `Effects` and `Scripts` folders (do not replace the existing folders).
-   The plug-in goes to `Effects/ToboSampler/` and the scripts to `Scripts/ToboSampler/`.
-   Keep the `gfx` folder next to `ToboSampler.jsfx`: the plug-in loads its pictures from it.
-4. Choose Actions > Show action list..., click New action > Load ReaScript..., and load the three scripts in `Scripts/ToboSampler/`.
+To install by hand, copy the whole `Bebo Sampler.vst3` folder: it holds the plug-in, FFmpeg's libraries, the sampler's code and the pictures of the panel.
 
 ## Quick start
 
-If you only use audio files and drop them onto the window, you can skip steps 1 and 2.
-
-1. In Actions > Show action list..., run the action `ToboSampler_sync_at_startup.lua` once.
-   It starts video sync now and whenever REAPER starts. Run it again to stop syncing at startup.
-2. Choose View > Video to open the Video window. Right-click inside it and choose Performance tweaks (experimental) > Video cache > All media and video FX are not cached.
-   With REAPER's default setting, the video runs about 1 second ahead of the audio during playback.
-3. Add "JS: TOBO SAMPLER" to a track's FX chain.
-4. Drop an audio or video file onto the plug-in window.
-5. Play notes on the track (MIDI items, a MIDI keyboard with the track record-armed and input monitoring on, or the on-screen keyboard).
+1. Drag Bebo Sampler from the browser onto a MIDI track.
+2. Drop an audio or video file onto the plug-in window, or click Open Sample.
+3. Play notes on the track (MIDI clips, a MIDI keyboard with the track armed, or the plug-in's on-screen keyboard).
+4. With a video file, the VIDEO dock on the right shows the picture of the notes.
+5. To make a video: click ARM CAPTURE, play the song in Live, stop, and click EXPORT MP4.
 
 ## Loading a sample
 
 - Drop a file onto the window, or click Open Sample (or the empty waveform) to choose one.
-  Open Sample needs the video sync script (`ToboSampler_video_sync.lua`) to be running. Otherwise, the window shows "DROP A FILE HERE (OR RUN THE SYNC SCRIPT)".
-- Tested formats: WAV (16-bit, 24-bit and 32-bit float), AIFF, FLAC, MP3, OGG, Opus and M4A, and the audio of MP4, MOV, MKV, WebM and AVI files.
-- Files are analyzed in the background. The sound may drop out briefly while a file loads (in tests, opening an MP4 took about 0.15 seconds).
-- The project saves the file's path. If the file cannot be read, the window shows "COULD NOT READ THE FILE" and keeps the sample that was loaded before.
+- The plug-in reads files with FFmpeg. Open Sample lists WAV, AIFF, FLAC, MP3, OGG, Opus, M4A, AAC, WMA and WavPack, and the audio of MP4, MOV, M4V, MKV, WebM, AVI, WMV, MPEG and FLV files. Testing so far has used MP4 files.
+- Files are analyzed in the background.
+- The Live Set saves the file's path, not the file. If the file cannot be read, the window shows "COULD NOT READ THE FILE" and keeps the sample that was loaded before.
 - AUTO ROOT sets ROOT KEY from the pitch of the sample.
 
 ## Controls
@@ -79,12 +75,11 @@ If you only use audio files and drop them onto the window, you can skip steps 1 
 - Flags: click S to play without moving START. Drag S, L or R to move START, the loop start or the loop end. L and R snap to the nearest pitch mark. A note plays from START and then repeats the loop, so put S on L to hear only the loop.
 - Envelope graphs: drag their points. Hold Shift for fine steps, or double-click a point to reset it.
 - The keyboard button shows the on-screen keyboard. The options button holds ANIMATIONS, VIDEO TRACKS and NOTE TURN, and POLY, STEAL, SAME NOTE and ANTI-ALIAS.
-- Resizing the window scales the whole interface.
+- Resizing the window scales the whole interface. The strip between the panel and the VIDEO dock folds the dock away.
 
-REAPER takes some keys even when the plug-in window has the focus: Space starts playback, Esc closes the plug-in window and Delete deletes the selected items.
-To send these keys to the plug-in instead (for example, while typing a value), click the + button at the top of the plug-in window and turn on "Send all keyboard input to plug-in".
+The plug-in takes keys only while you type a value (and Esc, to close its options). All other keys go to Live, so Space still starts and stops playback while the plug-in window has the focus.
 
-All 142 parameters can be automated.
+All 142 parameters can be automated. Live does not list this many parameters on the device by itself: click Configure on the device, then touch a control in the plug-in window to add it.
 
 ## Engines
 
@@ -92,7 +87,7 @@ The menu above the engine panel chooses how the sample is played.
 
 - TAPE: as recorded. The pitch changes the speed.
 - VOICE: for voices. The pitch changes without changing the speed (PSOLA). FLATTEN and FORMANT shape the voice.
-- BEATS: for loops and beats. Slices follow the project tempo.
+- BEATS: for loops and beats. Slices follow Live's tempo.
 - SPECTRAL: for chords and pads. TONE, STRETCH and ODD / EVEN shape the harmonics.
 - GRAIN: plays the sample as overlapping grains. Its controls (SCAN, density, length, window and others) are on the MOD page, and the grains appear on the waveform.
 
@@ -100,16 +95,16 @@ The menu above the engine panel chooses how the sample is played.
 
 - FILTER: eight models (Moog 4-pole, Ladder 2-pole, Steiner, Pillow, Rect, Shriek 4-pole, MS-20 and nlSVF), with CUTOFF, RESONANCE, MORPH, key tracking and an envelope of its own. Higher filter quality settings use more CPU.
 - The tabs under the waveform (AMP, FILTER, PITCH, VIB, LFO 1 and LFO 2) show the envelopes, the vibrato and the LFOs. The envelopes have HOLD and curves.
-- LFO 1 and LFO 2: each one moves a target (pitch, volume, pan, cutoff, resonance, morph, the grain controls or the loop position), free or in time with the project, with a delay and a rise.
+- LFO 1 and LFO 2: each one moves a target (pitch, volume, pan, cutoff, resonance, morph, the grain controls or the loop position), free or in time with the song, with a delay and a rise.
 - UNISON: up to 16 voices a note, with detune, stacking in octaves and fifths, width and blend.
 - PLAY: bend range, glide and mono. In mono, letting go of the key that is playing goes back to the most recent key still held, as on a mono synth.
 - In the options: POLY (up to 32 notes at once), STEAL (which note gives way), SAME NOTE and ANTI-ALIAS.
 
 ## Second page (MOD)
 
-![The second page](docs/screenshot_mod.png)
+![The second page, with the on-screen keyboard](docs/bebo_sampler_mod.png)
 
-The MOD button (next to Open Sample) switches the lower half of the window to the second page. Click it again to go back.
+The MOD button (next to Open Sample) switches the lower half of the panel to the second page. Click it again to go back.
 The settings on the second page stay in effect while the first page is shown.
 
 - VELOCITY and NOTE: curves for how velocity and the key change the level.
@@ -123,8 +118,8 @@ When it is on, the held keys play one at a time.
 - 12 slots, each with its own settings. SLOT chooses the one that plays and is edited.
 - SHAPE: Up, Down, Up/Down and other orders, Chord, several random orders, Played (the order the keys were pressed) and Pattern.
 - RATE (a note value, triplet, dotted, or in Hz), TRANSPOSE, OFFSET, REPEATS, GATE and CHANCE, LATCH and THRU, ways to start again (RETRIGGER), and a velocity that moves towards a target.
-- While the project plays, the steps follow its beat grid. Random orders and CHANCE play the same way every time you render.
-- The graph shows the steps of the slot that plays, and the step that is playing is orange.
+- While Live plays, the steps follow its beat grid. Random orders and CHANCE play the same way on every pass.
+- The graph shows the steps of the slot that plays, and the step that is playing is highlighted.
 
 **Pattern editor** (set SHAPE to Pattern, then click PATTERN): a grid where a row is a held key (0 = the lowest) and a column is a step.
 
@@ -147,78 +142,112 @@ When it is on, the held keys play one at a time.
 
 ## Video
 
-### Video sync
+The VIDEO dock on the right of the window does three things: it shows the picture, it captures a pass of the song, and it exports that pass as a video file.
 
-When the loaded file is a video, the sync script (`ToboSampler_video_sync.lua`) places it on a track named "TOBO video" at the top of the project, with its volume turned down.
-It shifts the item so the Video window shows the frame the sampler is playing: at the play position during playback, or at the edit cursor when stopped.
-When no note is playing, the last frame stays on screen.
-In tests, the video stayed within one frame of the audio.
+### Preview
+
+- When the loaded file is a video, the dock shows the frame the sampler is playing. When no note is playing, the last frame stays on screen.
+- POP OUT puts the picture in a window of its own, which stays above Live and can be resized (for a second screen, for example).
+- Under the picture are the file's name, its size and frame rate, and how the notes are shown: ONE PICTURE, GRID or LAYERS (see [Chord video](#chord-video)).
+- The picture has the shape of the SIZE chosen for the export, so what you see is what the video file will look like.
+- Each Bebo Sampler in a Live Set has a video of its own.
+
+### Capture
+
+A capture is one pass of the song. The plug-in writes down which frame every note showed (120 times a second), and keeps the sound the sampler made.
+
+1. Click ARM CAPTURE. The button now says "ARMED: press play" (DISARM takes it back).
+2. Play in Live. The capture starts with the transport and runs for as long as Live plays.
+3. Stop Live (or click STOP in the dock). The dock shows the take and its length.
+
+- Capturing needs a video file loaded in the sampler.
+- There is one take at a time: NEW CAPTURE replaces it. The take is not saved with the Live Set, so export it before closing Live.
+- A very long capture can run out of room. The dock then says "The capture ran out of room and ends early", and the take holds the part before that.
+
+### Export
+
+EXPORT MP4 writes the take as an MP4 file (H.264 video and AAC audio). It can be clicked once there is a take.
+
+- SIZE: Source (the size of the video file), 1920 x 1080, 1280 x 720, 1080 x 1920 (vertical) or 1080 x 1080 (square). A picture of another shape is fitted inside, with black around it.
+- FPS: Source (the frame rate of the video file), 24, 25, 30, 50 or 60.
+- AUDIO:
+  - Sampler output: the sound this sampler made during the capture, as it left the plug-in (before the track's other devices).
+  - Audio file...: any audio file, for example the whole song exported from Live. It starts where the capture started, so export the song from the same position.
+  - None: a video without sound.
+- CANCEL stops an export that is running.
+- When the file is saved, SHOW IN FOLDER opens its folder, and the file can be dragged from the DRAG INTO LIVE strip onto a track in Live.
+
+The export holds this sampler's video only. To put several samplers or other pictures together, export each one and combine the files in a video editor (or in Live's Arrangement).
 
 ### Chord video
 
-By default, the Video window shows the video of the newest note. To see every note of a chord, open the options and set VIDEO TRACKS to 2 or more (up to 16). The setting is saved with the project.
+By default, the picture is the video of the newest note. To see every note of a chord, open the options and set VIDEO TRACKS to 2 or more (up to 16). The setting is saved with the Live Set.
 
-At 2 or more, the sync script makes a folder track "TOBO video" with one track per cell ("TOBO video 1", "TOBO video 2", ...), and a video processor on the folder shows the cells as a grid.
+At 2 or more, the picture is a grid with one cell per video track.
 
 - A note takes the first free cell when it starts and keeps it until it stops sounding.
 - When all cells are taken, a note that has already been released gives its cell to the new note. If all notes are still held, the new note gets no video.
 - A cell keeps its last frame after its note stops. Cells that have not been used yet are black.
-- Rendering with the script renders the grid too (as a folder track "TOBO video (rendered)").
-- With large videos (such as 1080p) and many video tracks, REAPER may stutter during playback.
-- With 2 or more video tracks, a render can be up to about 56 minutes long (with one, about 7 hours).
+- With the GRAIN engine and 2 or more video tracks, the cells are the grains instead, and their pictures are blended into one (the dock says LAYERS).
+- A capture keeps the grid or the layers, and the export shows them as the preview did.
 
 ### NOTE TURN
 
 In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it 90 degrees (RIGHT, LEFT; cropped to fill the frame). The C command of the step table applies NOTE TURN to each note of the chord it cycles.
 
-### Rendering a video
+## What is different from TOBO SAMPLER in REAPER
 
-1. Choose File > Render..., choose a video format (for example MP4) and the range to render, and click Save settings.
-2. In Actions > Show action list..., run the action `ToboSampler_render_video.lua`.
-
-The script first runs a dry run: REAPER plays through the project without writing a file while the plug-in logs which video frames are played.
-It then places video items that match the log on a track named "TOBO video (rendered)" at the top of the project, and renders the project with your saved render settings.
-
-- After the dry run, REAPER's render window stays open showing "Finished". You can close it, or turn on "Auto-close all render windows when finished" in the Render dialog.
-- After rendering, the rendered items stay visible during playback. If you edit the project or play the sampler while stopped, they are hidden and live video sync resumes. The script makes them again each time you render.
-- Always render with this script: File > Render... alone does not sync the video to the sampler.
-- For FFmpeg video formats, the frame rate comes from the render settings; otherwise, from the project settings.
-- In tests, every frame matched the source video within one frame. When the sampler plays a video faster than normal speed, the offset can be up to the number of source frames that pass during one output frame (REAPER's render timing varies by about 20 ms).
+- No scripts are needed. Open Sample opens a file dialog by itself.
+- The picture is in the plug-in (the VIDEO dock or its window), not in the host's video window, and there are no "TOBO video" tracks.
+- A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the sampler's video only, not the rest of the project's.
+- Each instance has its own video. In REAPER, the instances of a project share one.
+- The look: a dark theme with coloured labels, and a logo of its own.
+- Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
 
 ## Troubleshooting
 
-- **The video runs about 1 second ahead of the audio during playback:** right-click the Video window and choose Performance tweaks (experimental) > Video cache > All media and video FX are not cached.
-- **The video does not follow the audio:** run `ToboSampler_video_sync.lua` (or run `ToboSampler_sync_at_startup.lua` once).
-- **The window says "the pictures are missing":** put the `gfx` folder next to `ToboSampler.jsfx`.
-- **Space starts playback or Esc closes the window:** turn on "Send all keyboard input to plug-in" in the + menu of the plug-in window.
-- **"COULD NOT READ THE FILE":** the file was moved or deleted, or REAPER cannot open it.
-- **The "TOBO video" tracks are covered by other video tracks:** the TOBO tracks are at the top of the project, so they are shown when Project settings > Video is set to "Items in lower numbered tracks replace higher" (the default).
-- **REAPER stutters during playback with VIDEO TRACKS above 1:** use fewer video tracks, or a smaller copy of the video file.
-- **Two TOBO SAMPLER instances with videos in one project show mixed video:** use only one TOBO SAMPLER with video per project; instances share one video sync.
+- **Bebo Sampler is not in Live's browser:** in Preferences > Plug-Ins, turn on "Use VST3 Plug-In System Folders" and click Rescan. Check that `C:\Program Files\Common Files\VST3\Bebo Sampler.vst3` exists.
+- **`install.cmd` says the copy failed:** Live has the plug-in open. Close Live and run it again.
+- **"COULD NOT READ THE FILE":** the file was moved or deleted, or FFmpeg cannot open it.
+- **The dock says "Load a video file in the sampler to see it here" or "Sound only: no picture to show":** the loaded sample is an audio file. The sampler still plays it.
+- **ARM CAPTURE says "Capturing needs a video file loaded in the sampler":** load a video file first.
+- **EXPORT MP4 cannot be clicked:** there is no take yet ("Capture a take first"). Arm, play in Live, and stop.
+- **The exported video's sound is only the sampler:** that is "Sampler output". Export the song from Live as an audio file and choose it with AUDIO > Audio file...
+- **The picture stutters with VIDEO TRACKS above 1:** use fewer video tracks, or a smaller copy of the video file. The export is not affected: it reads every frame it needs.
 
 ## What is in this repository
 
-- `ToboSampler.jsfx`, `gfx/`: the plug-in and its pictures.
-- `ToboSampler_video_sync.lua`, `ToboSampler_render_video.lua`, `ToboSampler_sync_at_startup.lua`: the scripts for video.
-- `index.xml`: the ReaPack index.
-- `tools/`: scripts that build the ReaPack index and the ZIP file.
-- `docs/`: the pictures in this readme.
+- `vst3/`: the plug-in.
+  - `src/engine`: runs `ToboSampler.jsfx` (with [ysfx](https://github.com/JoepVanlier/ysfx)) and decodes sample files.
+  - `src/plugin`: the VST3, its window, the panel and the VIDEO dock.
+  - `src/video`: the preview, the capture and the export.
+  - `tools/make_theme.py`: makes the dark theme from the original's panel during the build.
+  - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos (see [vst3/README.md](vst3/README.md)).
+  - `fetch_deps.cmd`, `build.cmd`, `install.cmd`: the scripts under [Installation](#installation).
+  - `THIRD_PARTY.md`: the libraries in the plug-in and their licences.
+- `ToboSampler.jsfx`, `gfx/`: the original plug-in and its pictures. Bebo Sampler runs this file and makes its theme from these pictures.
+- `ToboSampler_video_sync.lua`, `ToboSampler_render_video.lua`, `ToboSampler_sync_at_startup.lua`, `tools/`: the original's scripts for REAPER and for its releases. Bebo Sampler does not use them.
+- `README_ja.md`: the original's readme, in Japanese.
+- `docs/`: the pictures in the readmes.
 
 ## Credits
 
+- TOBO SAMPLER: Tobokegao (AGPL-3.0)
 - OtoSampler: tempma1n (AGPL-3.0)
 - Filter models: ported from Saike's FM Filter 2 and protosynth ([JoepVanlier/JSFX](https://github.com/JoepVanlier/JSFX)), under the license in [LICENSE_Saike_filters.txt](LICENSE_Saike_filters.txt)
-- Logo lettering: outlines of QuickExpress by Gray Graphics (the font file is not included)
+- In the plug-in: ysfx (with WDL, EEL2 and LICE), JUCE 8, the VST3 SDK, FFmpeg 8 with libx264, and stb. See [vst3/THIRD_PARTY.md](vst3/THIRD_PARTY.md).
+- The Bebo logo is drawn by `vst3/tools/make_theme.py`. It does not use the lettering of the original's logo (outlines of QuickExpress by Gray Graphics).
 
 ## Acknowledgements
 
-The envelope curves, LFOs, unison, arpeggiator and granular controls are inspired by Serum 2. The ARP TABLE (the step table) is inspired by the tables of Little Sound Dj (LSDj). TOBO SAMPLER contains no code, presets, samples or graphics from either.
+From the original: the envelope curves, LFOs, unison, arpeggiator and granular controls are inspired by Serum 2. The ARP TABLE (the step table) is inspired by the tables of Little Sound Dj (LSDj). The sampler contains no code, presets, samples or graphics from either.
 
 ## Trademarks
 
-Serum and Serum 2 are products of Xfer Records. Little Sound Dj (LSDj) is software by Johan Kotlinski. Game Boy is a trademark of Nintendo. All other product names are the property of their respective owners. TOBO SAMPLER is an independent project and is not affiliated with, endorsed by, or sponsored by Xfer Records, Johan Kotlinski or Nintendo.
+VST is a registered trademark of Steinberg Media Technologies GmbH. Ableton and Live are trademarks of Ableton AG. REAPER is a trademark of Cockos Incorporated. Serum and Serum 2 are products of Xfer Records. Little Sound Dj (LSDj) is software by Johan Kotlinski. Game Boy is a trademark of Nintendo. All other product names are the property of their respective owners. Bebo Sampler is an independent project and is not affiliated with, endorsed by, or sponsored by Steinberg, Ableton, Cockos, Xfer Records, Johan Kotlinski or Nintendo.
 
 ## License
 
 [GNU Affero General Public License v3.0](LICENSE), the same as the original.
-Modified by Tobokegao from November to December 2026.
+OtoSampler was modified into TOBO SAMPLER by Tobokegao from November to December 2026.
+TOBO SAMPLER was ported to VST3 as Bebo Sampler in December 2026.

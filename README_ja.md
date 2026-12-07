@@ -2,7 +2,7 @@
 
 ![TOBO SAMPLER](docs/screenshot.png)
 
-[English](README.md)
+> これは、もとになったREAPER用のTOBO SAMPLER（とぼけがお作）の説明です。このリポジトリのAbleton Live用VST3版「Bebo Sampler」の説明は [README.md](README.md)（英語）にあります。REAPERで使う場合は、[tobokegao/ToboSampler](https://github.com/tobokegao/ToboSampler) から入手してください。
 
 TOBO SAMPLERは、とぼけがおが作った、おもにYTPMV向け（音MADにも使えます）のREAPER用JSFXサンプラーです。音声ファイルか動画ファイルをドロップして鍵盤で鳴らすと、REAPERの動画ウィンドウに、鳴らしている部分の映像が出ます。
 tempma1nさんの[OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2（AGPL-3.0）をもとにしていますが、その後大きく作り変えたため、OtoSamplerの音や設定との互換性はありません。
