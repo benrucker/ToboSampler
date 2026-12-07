@@ -1,10 +1,12 @@
 # Bebo Sampler
 
+**Bebo Sampler is a port of [TOBO SAMPLER](https://github.com/tobokegao/ToboSampler) by Tobokegao to VST3, for Ableton Live.** The original is a JSFX sampler for REAPER. This port has the same sound and the same controls. I thought it would be fun to give it a new look while porting it, so the panel has a dark theme and a logo of its own.
+
 ![Bebo Sampler](docs/bebo_sampler.png)
 
 Bebo Sampler is a VST3 sampler for Ableton Live 11 and later, made mainly for YTPMV (and oto-MAD) videos: load an audio or video file, play it from the keyboard, and the VIDEO dock in the plug-in window shows the part of the video that is playing. When the part is right, capture a pass of the song and export it as an MP4.
 
-It is a port of [TOBO SAMPLER](https://github.com/tobokegao/ToboSampler) 0.1.2 by Tobokegao, a JSFX sampler for REAPER, which itself started from [OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2 by tempma1n (AGPL-3.0).
+The port is of TOBO SAMPLER 0.1.2, which itself started from [OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2 by tempma1n (AGPL-3.0).
 The sound is the original's: the plug-in runs the original's `ToboSampler.jsfx` inside itself, with its sound code unchanged. The panel has every control of the original in the same place, in a dark theme (the build changes only the panel's colours, pictures and a few texts).
 Live has no video window that a plug-in can drive, so the plug-in has a preview and an export of its own.
 
