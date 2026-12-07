@@ -1,0 +1,345 @@
+#include "Processor.h"
+#include "Editor.h"
+#include "VideoDock.h"
+#include "engine/MediaDecode.h"
+
+#include <cmath>
+
+// ---------------------------------------------------------------- one slider of the JSFX as a parameter
+
+// Set while a change the panel made is being told to the host: the value is in the sampler already.
+static thread_local bool t_fromPanel = false;
+
+class SliderParam : public juce::AudioProcessorParameterWithID {
+public:
+    SliderParam(tobo::Engine &e, const tobo::SliderInfo &s)
+        : juce::AudioProcessorParameterWithID(juce::ParameterID("s" + juce::String(s.index + 1), 1), nameOf(s)), m_engine(e), m_info(s)
+    {
+        m_step = s.isEnum ? 1.0 : s.inc;
+        m_discrete = s.isEnum || (s.inc >= 1 && (s.max - s.min) / s.inc <= 2000);
+        m_steps = m_discrete ? (int)std::lround((s.max - s.min) / m_step) + 1 : 0;
+        m_decimals = s.inc >= 1 ? 0 : s.inc >= 0.1 ? 1 : s.inc >= 0.01 ? 2 : 3;
+    }
+
+    int sliderIndex() const { return m_info.index; }
+
+    float getValue() const override { return toNorm(m_engine.sliderValue(m_info.index)); }
+    void setValue(float v) override
+    {
+        if (!t_fromPanel)
+            m_engine.setSliderValue(m_info.index, fromNorm(v));
+    }
+    float getDefaultValue() const override { return toNorm(m_info.def); }
+    int getNumSteps() const override { return m_discrete ? std::max(2, m_steps) : juce::AudioProcessor::getDefaultNumParameterSteps(); }
+    bool isDiscrete() const override { return m_discrete; }
+
+    juce::String getText(float norm, int) const override
+    {
+        const double v = fromNorm(norm);
+        if (m_info.isEnum && !m_info.enumNames.empty()) {
+            const int i = std::min((int)m_info.enumNames.size() - 1, std::max(0, (int)std::lround(v - m_info.min)));
+            return juce::String::fromUTF8(m_info.enumNames[(size_t)i].c_str());
+        }
+        return juce::String(v, m_decimals);
+    }
+    float getValueForText(const juce::String &text) const override
+    {
+        if (m_info.isEnum) {
+            for (size_t i = 0; i < m_info.enumNames.size(); ++i)
+                if (text.equalsIgnoreCase(juce::String::fromUTF8(m_info.enumNames[i].c_str())))
+                    return toNorm(m_info.min + (double)i);
+        }
+        return toNorm(text.getDoubleValue());
+    }
+
+private:
+    static juce::String nameOf(const tobo::SliderInfo &s)
+    {
+        juce::String n = juce::String::fromUTF8(s.name.c_str()).trim();
+        if (n.startsWithChar('-'))
+            n = n.substring(1).trim();
+        return n.isEmpty() ? "Slider " + juce::String(s.index + 1) : n;
+    }
+    float toNorm(double v) const
+    {
+        const double span = m_info.max - m_info.min;
+        if (span == 0)
+            return 0.0f;
+        return (float)std::min(1.0, std::max(0.0, (v - m_info.min) / span));
+    }
+    double fromNorm(float n) const
+    {
+        double v = m_info.min + (double)std::min(1.0f, std::max(0.0f, n)) * (m_info.max - m_info.min);
+        if (m_discrete && m_step > 0)
+            v = m_info.min + std::round((v - m_info.min) / m_step) * m_step;
+        return v;
+    }
+
+    tobo::Engine &m_engine;
+    tobo::SliderInfo m_info;
+    double m_step = 0;
+    bool m_discrete = false;
+    int m_steps = 0;
+    int m_decimals = 2;
+};
+
+// ---------------------------------------------------------------- the picture in a window of its own
+
+class MonitorWindow : public juce::DocumentWindow {
+public:
+    explicit MonitorWindow(ToboProcessor &p)
+        : juce::DocumentWindow("Bebo Sampler - Video", juce::Colour(0xff0c0c0e), juce::DocumentWindow::closeButton | juce::DocumentWindow::maximiseButton),
+          m_proc(p)
+    {
+        setUsingNativeTitleBar(true);
+        setContentOwned(new MonitorView(p.monitor()), false);
+        setResizable(true, false);
+        setResizeLimits(240, 135, 8192, 8192);
+        centreWithSize(854, 480);
+        setAlwaysOnTop(true);
+        setVisible(true);
+    }
+    void closeButtonPressed() override
+    {
+        juce::Component::SafePointer<MonitorWindow> safe(this);
+        juce::MessageManager::callAsync([safe] {
+            if (safe != nullptr)
+                safe->m_proc.showMonitorWindow(false);
+        });
+    }
+
+private:
+    ToboProcessor &m_proc;
+};
+
+// ---------------------------------------------------------------- the processor
+
+ToboProcessor::ToboProcessor()
+    : juce::AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      m_capture(m_engine), m_monitor(m_engine)
+{
+    const std::string jsfx = tobo::moduleDirectory() + "/../Resources/ToboSampler.jsfx";
+    if (!m_engine.load(jsfx))
+        m_loadError = juce::String::fromUTF8(m_engine.lastError().c_str());
+
+    for (const tobo::SliderInfo &s : m_engine.sliders()) {
+        auto *p = new SliderParam(m_engine, s);
+        m_params.push_back(p);
+        addParameter(p);
+    }
+    m_gestureAt.assign(m_params.size(), 0);
+    startTimerHz(30);
+}
+
+ToboProcessor::~ToboProcessor()
+{
+    stopTimer();
+    m_monitorWindow.reset();
+}
+
+void ToboProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    m_engine.prepare(sampleRate, samplesPerBlock);
+    m_scratch.assign((size_t)std::max(16, samplesPerBlock) * 2, 0.0f);
+}
+
+bool ToboProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void ToboProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    if (!m_engine.isLoaded() || buffer.getNumChannels() < 1 || n < 1) {
+        buffer.clear();
+        midi.clear();
+        return;
+    }
+
+    tobo::TimeInfo ti;
+    bool haveTime = false;
+    if (auto *ph = getPlayHead()) {
+        if (auto pos = ph->getPosition()) {
+            ti.playing = pos->getIsPlaying();
+            ti.recording = pos->getIsRecording();
+            if (auto bpm = pos->getBpm())
+                ti.tempo = *bpm;
+            if (auto t = pos->getTimeInSeconds()) {
+                ti.timeSeconds = *t;
+                haveTime = true;
+            }
+            if (auto ppq = pos->getPpqPosition())
+                ti.beatPosition = *ppq;
+            if (auto sig = pos->getTimeSignature()) {
+                ti.timeSigNum = sig->numerator;
+                ti.timeSigDen = sig->denominator;
+            }
+        }
+    }
+    if (!haveTime) {
+        // (a host that tells no time: count it here while it plays)
+        ti.timeSeconds = m_ownTime;
+        if (ti.playing)
+            m_ownTime += n / getSampleRate();
+    } else {
+        m_ownTime = ti.timeSeconds;
+    }
+
+    for (const auto meta : midi) {
+        if (meta.numBytes >= 1 && meta.numBytes <= 3)
+            m_engine.sendMidi(meta.samplePosition, meta.data, meta.numBytes);
+    }
+    midi.clear();
+
+    if ((int)m_scratch.size() < n)
+        m_scratch.resize((size_t)n);                    // (a block larger than promised)
+    float *outs[2] = {buffer.getWritePointer(0), buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : m_scratch.data()};
+    m_engine.process(ti, outs, 2, n);
+    for (int c = 2; c < buffer.getNumChannels(); ++c)
+        buffer.clear(c, 0, n);
+
+    m_capture.audioBlock(ti, outs[0], outs[1], n, getSampleRate(), isNonRealtime());
+}
+
+juce::AudioProcessorEditor *ToboProcessor::createEditor()
+{
+    return new ToboEditor(*this);
+}
+
+// ---------------------------------------------------------------- what the panel changed, told to the host
+
+void ToboProcessor::timerCallback()
+{
+    m_capture.poll();
+    if (!m_engine.isLoaded())
+        return;
+
+    uint64_t changed[4], touched[4];
+    m_engine.fetchSliderChanges(changed, touched);
+    juce::uint32 now = juce::Time::getMillisecondCounter();
+    if (now == 0)
+        now = 1;
+
+    for (size_t i = 0; i < m_params.size(); ++i) {
+        SliderParam *p = m_params[i];
+        const int idx = p->sliderIndex();
+        if (idx < 0 || idx >= 256)
+            continue;
+        const bool ch = (changed[idx / 64] >> (idx % 64)) & 1;
+        const bool held = (touched[idx / 64] >> (idx % 64)) & 1;
+        if (ch) {
+            if (m_gestureAt[i] == 0)
+                p->beginChangeGesture();
+            t_fromPanel = true;
+            p->setValueNotifyingHost(p->getValue());
+            t_fromPanel = false;
+            m_gestureAt[i] = now;
+        } else if (m_gestureAt[i] != 0) {
+            // The panel tells when a knob is let go for some sliders only: for the rest, a pause ends the gesture.
+            if (held)
+                m_gestureAt[i] = now;
+            else if (now - m_gestureAt[i] > 250) {
+                p->endChangeGesture();
+                m_gestureAt[i] = 0;
+            }
+        }
+    }
+    if (m_engine.fetchWantUndoPoint())
+        updateHostDisplay(juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+// ---------------------------------------------------------------- the saved state
+
+static juce::ValueTree uiToTree(const UiSettings &u)
+{
+    juce::ValueTree t("ui");
+    t.setProperty("scale", u.scale, nullptr);
+    t.setProperty("dock", u.dockOpen, nullptr);
+    t.setProperty("xsize", u.exportSize, nullptr);
+    t.setProperty("xfps", u.exportFps, nullptr);
+    t.setProperty("xaudio", u.exportAudio, nullptr);
+    t.setProperty("xaudiofile", u.exportAudioFile, nullptr);
+    t.setProperty("xfolder", u.exportFolder, nullptr);
+    return t;
+}
+
+static void uiFromTree(const juce::ValueTree &t, UiSettings &u)
+{
+    u.scale = juce::jlimit(0.5, 3.0, (double)t.getProperty("scale", 1.0));
+    u.dockOpen = (bool)t.getProperty("dock", true);
+    u.exportSize = juce::jlimit(0, 4, (int)t.getProperty("xsize", 0));
+    u.exportFps = juce::jlimit(0, 5, (int)t.getProperty("xfps", 0));
+    u.exportAudio = juce::jlimit(0, 2, (int)t.getProperty("xaudio", 0));
+    u.exportAudioFile = t.getProperty("xaudiofile", "").toString();
+    u.exportFolder = t.getProperty("xfolder", "").toString();
+}
+
+void ToboProcessor::getStateInformation(juce::MemoryBlock &dest)
+{
+    juce::MemoryOutputStream out(dest, false);
+    out.write("TBV3", 4);
+    out.writeInt(1);
+    std::vector<uint8_t> blob;
+    if (m_engine.isLoaded())
+        blob = m_engine.saveState();
+    out.writeInt((int)blob.size());
+    if (!blob.empty())
+        out.write(blob.data(), blob.size());
+    out.writeString(uiToTree(m_ui).toXmlString());
+}
+
+void ToboProcessor::setStateInformation(const void *data, int size)
+{
+    if (size < 12 || memcmp(data, "TBV3", 4) != 0)
+        return;
+    juce::MemoryInputStream in(data, (size_t)size, false);
+    in.skipNextBytes(4);
+    if (in.readInt() != 1)
+        return;
+    const int n = in.readInt();
+    if (n < 0 || (juce::int64)n > in.getNumBytesRemaining())
+        return;
+    if (n > 0 && m_engine.isLoaded())
+        m_engine.loadState((const uint8_t *)data + in.getPosition(), (size_t)n);
+    in.skipNextBytes(n);
+    const juce::ValueTree t = juce::ValueTree::fromXml(in.readString());
+    if (t.isValid()) {
+        uiFromTree(t, m_ui);
+        applyMonitorAspect();
+    }
+}
+
+// ---------------------------------------------------------------- the monitor
+
+void ToboProcessor::exportSizeOf(int choice, int &w, int &h)
+{
+    switch (choice) {
+    case 1: w = 1920; h = 1080; break;
+    case 2: w = 1280; h = 720; break;
+    case 3: w = 1080; h = 1920; break;
+    case 4: w = 1080; h = 1080; break;
+    default: w = 0; h = 0; break;
+    }
+}
+
+void ToboProcessor::applyMonitorAspect()
+{
+    int w, h;
+    exportSizeOf(m_ui.exportSize, w, h);
+    m_monitor.setAspect(w, h);
+}
+
+void ToboProcessor::showMonitorWindow(bool show)
+{
+    if (show && !m_monitorWindow)
+        m_monitorWindow.reset(new MonitorWindow(*this));
+    else if (!show)
+        m_monitorWindow.reset();
+}
+
+juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter()
+{
+    return new ToboProcessor();
+}

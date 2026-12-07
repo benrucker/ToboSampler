@@ -1,0 +1,36 @@
+diff --git i/sources/ysfx_api_file.cpp w/sources/ysfx_api_file.cpp
+index d4305e5..92ab0bb 100644
+--- i/sources/ysfx_api_file.cpp
++++ w/sources/ysfx_api_file.cpp
+@@ -361,8 +361,29 @@ uint32_t ysfx_serializer_t::mem(uint32_t offset, uint32_t length)
+ 
+ uint32_t ysfx_serializer_t::string(std::string &str)
+ {
+-    // TODO implement me; docs claim support in Reaper 4.59+ but it seems
+-    //   non-working (as of Reaper 6.40)
++    // (TOBO SAMPLER: its @serialize keeps the sample's path with file_string. Stored as a 32-bit length and the bytes.)
++    if (m_write == 1) {
++        uint32_t n = (uint32_t)str.size();
++        uint8_t len[4] = {(uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
++        m_buffer->append((char *)len, 4);
++        m_buffer->append(str);
++        return n;
++    }
++    else if (m_write == 0) {
++        str.clear();
++        if (m_pos + 4 > m_buffer->size()) {
++            m_pos = m_buffer->size();
++            return 0;
++        }
++        const uint8_t *p = (const uint8_t *)&(*m_buffer)[m_pos];
++        uint32_t n = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
++        m_pos += 4;
++        if (n > m_buffer->size() - m_pos)
++            n = (uint32_t)(m_buffer->size() - m_pos);
++        str.assign(*m_buffer, m_pos, n);
++        m_pos += n;
++        return n;
++    }
+     return 0;
+ }
+ 

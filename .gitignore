@@ -1,2 +1,6 @@
 dist/
 __pycache__/
+
+# the VST3 port: fetched dependencies and build output
+vst3/deps/
+vst3/build/
