@@ -14,7 +14,7 @@ Live has no video window that a plug-in can drive, so the plug-in has a preview 
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
 - Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own, and each new note can flip or turn its video. The samplers of a Live Set are layered into one picture. A capture of a pass exports as an MP4 (H.264 + AAC).
-- A dot-matrix waveform with S, L and R flags, tooltips on every control, an on-screen keyboard, and a window that can be resized.
+- A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
 

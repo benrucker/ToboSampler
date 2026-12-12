@@ -11,6 +11,12 @@ The look: a dark desk and dark panels, light ink, the title tags as coloured blo
 The screen keeps its own scheme (light on dark), so the code that draws on it gets its own names for "light" and
 "dark" (C_VLT, C_VDK, ...) where the original used the panel's white and navy for both jobs.
 
+The waveform is a track of that timeline: the sample lies on it as clips, cut where the S, L and R markers stand
+(grey before Start, cyan from there, peach inside a loop that is on), each a dark block of its colour with a strip of
+the full colour along its top and the waveform filled in. A ruler with a tick every 2 % runs above it, and a playing
+voice is a line with a head on the ruler. The original drew all of this as a dot matrix; what is where, and what a
+click does there, is the same.
+
 Needs Pillow, numpy and scipy (the pictures).
 """
 import re
@@ -48,7 +54,7 @@ CONSTS = {
     "C_KEYW": 0xCDD0D6, "C_KEYB": 0x141518, "C_WELL": LINE,
     "C_FAINT": 0x33363D, "C_EDGE": LINE, "C_LAMPOFF": 0x4A4D55,
     # the screen
-    "C_SCR": SCREEN, "C_SCRDOT": 0x24262C, "C_SCRINK": 0xC9CCD3, "C_SFLAG": 0xE6E8EC, "C_FLAGINK": DARK,
+    "C_SCR": SCREEN, "C_SCRDOT": 0x3A3D45, "C_SCRINK": 0xC9CCD3, "C_SFLAG": 0xE6E8EC, "C_FLAGINK": DARK,
     "C_SCRAZ": CYAN, "C_SCRDIS": 0x6B6F79,
     "C_DKTRK": 0x34373E, "C_DKVAL": 0xC9CCD3, "C_DKAX": 0x7D818C,
     "C_TBPL": 0x060708, "C_TBDIM": 0x5B5F6A, "C_TBUSED": 0x2B4F56,
@@ -62,6 +68,8 @@ NEW = {
     "C_VFACE": 0x16171A,     # on the screen: a knob's face
     "C_VHOT": 0x3F7882,      # on the screen: a used cell under the pointer
     "C_LOOPF": 0xB8BCC4,     # the L / R flags with the loop off
+    "C_TRK": 0x131417,       # the waveform's track (what shows where no clip lies)
+    "C_RUL": 0x9A9EA8,       # the ruler's line from Start on (the clips carry the colour)
     "C_KNOB": 0x2E3037,      # a knob's face
     "C_SWOFF": 0x17181B,     # a switch that is off
     "C_HOV": 0x353841,       # a list's row under the pointer
@@ -77,6 +85,57 @@ SCREEN_FUNCS = ["g_draw_ovtags", "g_draw_ovgraph", "g_draw_tblview", "g_draw_grv
 SCREEN_MAP = {"C_PLATE": "C_VLT", "C_INK": "C_VDK", "C_PALE": "C_VPALE", "C_TINT": "C_VTINT"}
 
 SYNC = "ToboSampler_video_sync.lua"
+
+# ---- the waveform: clips on a track, where the original has a dot matrix ----
+CLIP_Y, CLIP_H = 43, 182     # a clip's top and height on the screen (its middle is the waveform's middle line, 134)
+CLIP_TINT = 0.17             # how much of its colour a clip's body has (the rest is the screen's)
+CLIP_TINT_OFF = 0.09         # ... the part before Start
+WAVE_FULL = 76               # the waveform's height for a full-scale peak, each way
+WAVE_MIX = 0.66              # how much of its colour the waveform has (the full colour is the strip's)
+WAVE_MIX_OFF = 0.55          # ... before Start
+
+GRID_OLD_A = "    g_colA(C_SCRDOT, 0.88); g_gd = max(1, floor(SL(2) + 0.5));"
+GRID_OLD_B = ("    c = 0; loop(184, r = 0; loop(31, gfx_rect(floor(SX(G_WX + 15 + c * 6) - g_gd / 2 + 0.5), "
+              "floor(SY(G_WY + 44 + r * 6) - g_gd / 2 + 0.5), g_gd, g_gd, 1); r += 1); c += 1);")
+# the empty track and the ruler's line; then the ruler's ticks (every 2 %, a longer one every 10 %)
+GRID_NEW_A = ("    g_col(C_TRK); g_fillrr(SX(G_WX + 11), SY(G_WY + %d), SL(1106), SL(%d), SL(4));"
+              " g_col(C_SCRDOT); gfx_rect(SX(G_WX + 14), SY(G_WY + 27), SL(1100), SL(2), 1);" % (CLIP_Y, CLIP_H))
+GRID_NEW_B = ("    c = 0; loop(51, gfx_rect(floor(SX(G_WX + 15 + c * 21.96) - SL(0.5) + 0.5), floor(SY(G_WY + 29) + 0.5), "
+              "max(1, floor(SL(1) + 0.5)), floor(SL(c % 5 == 0 ? 6 : 3) + 0.5), 1); c += 1);")
+
+DOTS_OLD = """    amp = 15 - 2;
+    c = 0; loop(184,
+      r0 = clamp(floor(15 - G_PK[c * 2 + 1] * amp + 0.5), 0, 15); r1 = clamp(floor(15 - G_PK[c * 2] * amp + 0.5), 15, 30);
+      g_col(c < sc_ ? C_SCRDIS : (slider8 > 0.5 && c >= lc0 && c < lc1) ? C_YEL : C_SCRAZ);
+      x = G_WX + 15 + c * 6;
+      r = r0; loop(r1 - r0 + 1, gfx_circle(SX(x), SY(G_WY + 44 + r * 6), SL(1.9) - 0.5, 1, 1); r += 1);
+      c += 1;
+    );"""
+# four clips: up to the first marker, between the markers, from the last one (a marker stands in a gap of 7).
+# A clip's colour is what the dots' was there. Its waveform: a pixel column at a time, between two peaks a straight line.
+CLIPS_NEW = """    g_flags();
+    k = 0; loop(4,
+      xa = k == 0 ? G_WX + 11 : G_WX + G_FL[(k - 1) * 3 + 1] + 3.5; xb = k == 3 ? G_WX + 1117 : G_WX + G_FL[k * 3 + 1] - 3.5;
+      xb - xa >= 3 ? (
+        wm = g_wnorm((xa + xb) / 2 - G_WX);
+        col = wm < nS ? C_SCRDIS : (slider8 > 0.5 && wm >= nL && wm < nE) ? C_YEL : C_SCRAZ;
+        g_mix(C_SCR, col, wm < nS ? @OFF@ : @TINT@); g_fillrr(SX(xa), SY(G_WY + @Y@), SL(xb - xa), SL(@H@), SL(4));
+        wm < nS ? g_mix(C_SCR, col, 0.5) : g_col(col); g_fillrr(SX(xa), SY(G_WY + @Y@), SL(xb - xa), SL(10), SL(4));
+        g_mix(C_SCR, col, wm < nS ? @OFF@ : @TINT@);
+        gfx_rect(floor(SX(xa) + 0.5), floor(SY(G_WY + @Y@ + 3) + 0.5), floor(SX(xb) + 0.5) - floor(SX(xa) + 0.5), floor(SL(8) + 0.5), 1);
+        g_mix(C_SCR, col, wm < nS ? @WOFF@ : @WMIX@);
+        wpx = ceil(SX(xa + 1)); wn = floor(SX(xb - 1)) - wpx;
+        loop(wn,
+          wt = clamp(((wpx + 0.5 - g_ox) / g_sc - G_WX - 15) / 6, 0, 182.999); c = floor(wt); wt -= c;
+          whi = G_PK[c * 2 + 1] * (1 - wt) + G_PK[c * 2 + 3] * wt; wlo = G_PK[c * 2] * (1 - wt) + G_PK[c * 2 + 2] * wt;
+          wya = floor(SY(G_WY + 134 - max(0.6, min(84, whi * @FULL@))) + 0.5); wyb = floor(SY(G_WY + 134 + max(0.6, min(84, -wlo * @FULL@))) + 0.5);
+          gfx_rect(wpx, wya, 1, max(1, wyb - wya), 1);
+          wpx += 1);
+      );
+      k += 1);"""
+for _k, _v in [("@OFF@", "%g" % CLIP_TINT_OFF), ("@TINT@", "%g" % CLIP_TINT), ("@Y@", str(CLIP_Y)), ("@H@", str(CLIP_H)),
+               ("@FULL@", str(WAVE_FULL)), ("@WMIX@", "%g" % WAVE_MIX), ("@WOFF@", "%g" % WAVE_MIX_OFF)]:
+    CLIPS_NEW = CLIPS_NEW.replace(_k, _v)
 
 # (function, old, new, how many times): one line's change each
 EDITS = [
@@ -127,6 +186,22 @@ EDITS = [
     ("g_ptag", "SL(20), SL(8), SL(1.5), C_FRAME", "SL(20), SL(4), SL(1.5), C_FRAME", 1),
     # the waveform's L / R flags, the table's cells under the pointer
     ("g_wave_still", "0xb4c1cc", "C_LOOPF", 1),
+    # the waveform: a track with a ruler, the sample as clips on it (see CLIPS_NEW)
+    ("g_wave_still", "function g_wave_still() local(dest0, ",
+     "function g_wave_still() local(xa, xb, wm, wt, whi, wlo, wpx, wya, wyb, wn, dest0, ", 1),
+    ("g_wave_still", GRID_OLD_A, GRID_NEW_A, 1),
+    ("g_wave_still", GRID_OLD_B, GRID_NEW_B, 1),
+    ("g_wave_still", DOTS_OLD, CLIPS_NEW, 1),
+    ("g_wave_still", "g_col(C_SCRAZ); x1 > xS ? gfx_rect(SX(xS), SY(by - 1), SL(x1 - xS), SL(2), 1);",
+     "g_col(C_RUL); x1 > xS ? gfx_rect(SX(xS), SY(by - 1), SL(x1 - xS), SL(2), 1);", 1),
+    # (the gap a marker stands in is between two clips now: nothing to clear)
+    ("g_wave_still", "    g_col(C_SCR); i = 0; loop(3, f = G_WX + G_FL[i * 3 + 1]; gfx_rect(SX(f - 3.5), SY(by + 7), SL(7), "
+     "SL(lineB - by - 7), 1); i += 1);\n", "", 1),
+    # a playing voice: a line with a head on the ruler (the original: a dot on the middle line)
+    ("g_draw_playheads", "        gfx_circle(SX(x), SY(cy), SL(4.5), 1, 1);",
+     "        g_fillrr(SX(x - 4.5), SY(by - 3), SL(9), SL(7), SL(2));"
+     " gfx_triangle(SX(x - 4.5), SY(by + 3.5), SX(x + 4.5), SY(by + 3.5), SX(x), SY(by + 9));", 1),
+    ("g_draw_playheads", "        g_col(C_SCR); g_ring(SX(x), SY(cy), SL(4.5), SL(1.5));\n", "", 1),
     ("g_draw_tblview", "0x3f7aa8", "C_VHOT", 6),
     # REAPER's helper script is not there: the plug-in opens the file itself
     ("g_wave_texts", 'g_ohint ? "Open Sample needs the action %s running; or drop a file here"' % SYNC,
