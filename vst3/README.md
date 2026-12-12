@@ -35,11 +35,12 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
 
 ## Tests
 
-- `tobo_plugintest <media file> <output folder> [fast | hold [seconds]]`: opens the plug-in's window, loads the file,
-  plays notes, clicks through the panel and the dock, captures takes and exports them, and writes pictures of the
-  window and the exported videos to the output folder. It prints `ALL OK` when every check passes. `fast` leaves out
-  the longer exports. `hold` loads the file and then keeps the window open (60 seconds if no number is given) to try
-  things by hand.
+- `tobo_plugintest <media file> <output folder> [fast | hold [seconds]] [second=<media file>]`: opens the plug-in's
+  window, loads the file, plays notes, clicks through the panel and the dock, captures takes and exports them, and
+  writes pictures of the window and the exported videos to the output folder. It also makes a second sampler, stacks
+  the two and exports them as one video (`second=` gives the second sampler a file of its own). It prints `ALL OK`
+  when every check passes. `fast` leaves out the longer exports. `hold` loads the file and then keeps the window open
+  (60 seconds if no number is given) to try things by hand.
 - `tobo_headless <ToboSampler.jsfx> <sample file> <out.wav> [more sample files...]`: runs the engine without a window
   and writes what it played.
 - `tobo_shot <ToboSampler.jsfx> step...`: draws the panel without a window and writes pictures of it. The steps (a

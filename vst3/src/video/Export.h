@@ -1,4 +1,6 @@
-// A take made into a video file: H.264 and AAC in an MP4, the pictures placed by the rules of REAPER's render script.
+// Takes made into a video file: H.264 and AAC in an MP4, the pictures placed by the rules of REAPER's render script.
+// One take is one sampler's video. Several are the samplers of the host as layers, one over the other, each at its
+// own place in the song.
 #pragma once
 
 #include "Capture.h"
@@ -7,13 +9,21 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace tobo {
 
+struct ExportLayer {
+    std::shared_ptr<const Take> take;
+    double opacity = 1;
+    int blend = 0;             // Blend
+    bool hide = false;         // its pictures show only while their note sounds
+};
+
 struct ExportSettings {
-    int width = 0, height = 0;         // 0: the size of the video file
-    int fpsNum = 0, fpsDen = 1;        // 0: the rate of the video file
-    int audio = 0;                     // 0 the sampler's sound, 1 a sound file, 2 none
+    int width = 0, height = 0;         // 0: the size of the video file (of the bottom layer)
+    int fpsNum = 0, fpsDen = 1;        // 0: the rate of the video file (of the bottom layer)
+    int audio = 0;                     // 0 the samplers' sound, 1 a sound file, 2 none
     std::string audioPath;             // (its start is where the capture began)
     std::string outPath;
 };
@@ -24,6 +34,8 @@ public:
     ~Exporter() override;
 
     bool start(std::shared_ptr<const Take> take, const ExportSettings &settings);
+    // From the bottom layer up.
+    bool start(std::vector<ExportLayer> layers, const ExportSettings &settings);
     void cancel();
     bool running() const { return isThreadRunning(); }
     float progress() const { return m_progress.load(); }
@@ -36,7 +48,7 @@ private:
     void run() override;
     juce::String work();
 
-    std::shared_ptr<const Take> m_take;
+    std::vector<ExportLayer> m_layers;
     ExportSettings m_settings;
     std::atomic<float> m_progress{0};
     std::atomic<bool> m_finished{false};

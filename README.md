@@ -13,7 +13,7 @@ Live has no video window that a plug-in can drive, so the plug-in has a preview 
 - Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow Live's tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
-- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own, and each new note can flip or turn its video. A capture of a pass exports as an MP4 (H.264 + AAC).
+- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own, and each new note can flip or turn its video. The samplers of a Live Set are layered into one picture. A capture of a pass exports as an MP4 (H.264 + AAC).
 - A dot-matrix waveform with S, L and R flags, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
@@ -144,7 +144,7 @@ When it is on, the held keys play one at a time.
 
 ## Video
 
-The VIDEO dock on the right of the window does three things: it shows the picture, it captures a pass of the song, and it exports that pass as a video file.
+The VIDEO dock on the right of the window does four things: it shows the picture, it sets how this sampler is layered with the other Bebo Samplers of the Live Set, it captures a pass of the song, and it exports that pass as a video file.
 
 ### Preview
 
@@ -152,34 +152,51 @@ The VIDEO dock on the right of the window does three things: it shows the pictur
 - POP OUT puts the picture in a window of its own, which stays above Live and can be resized (for a second screen, for example).
 - Under the picture are the file's name, its size and frame rate, and how the notes are shown: ONE PICTURE, GRID or LAYERS (see [Chord video](#chord-video)).
 - The picture has the shape of the SIZE chosen for the export, so what you see is what the video file will look like.
-- Each Bebo Sampler in a Live Set has a video of its own.
+- ALL SAMPLERS / THIS ONE, at the top of the dock, chooses what the dock works on: every Bebo Sampler in the Live Set as one picture (the default), or this sampler alone. The choice covers the preview, the capture and the export, and is saved with the Live Set for each sampler.
+
+### Stack
+
+With several Bebo Samplers in a Live Set, their pictures are layers of one stack, one sampler per layer. Any of them can show the whole stack and export it. The STACK section sets this sampler's layer, and is saved with the Live Set.
+
+- The readout says where the layer is, for example "BACK 1 OF 3" or "FRONT 3 OF 3". The up and down buttons move it one step toward the front or the back. A new sampler goes to the front.
+- OPACITY: how much of the layer is seen, 0 to 100 %. Double-click for 100 %.
+- BLEND: how the layer is mixed with what is behind it: Normal, Screen, Add, Multiply, Lighten, Darken or Difference.
+- SILENT: what the layer shows while none of its notes is sounding.
+  - Auto: the lowest layer keeps its last frame, and the layers above it are hidden, so each sampler's video appears with its notes and the one at the back fills the gaps. The box says which applies: "Auto (keep)" or "Auto (hide)".
+  - Keep picture: the last frame stays.
+  - Hide picture: the layer is shown only while a note sounds.
+- With VIDEO TRACKS at 2 or more, a hidden layer hides each grid cell by itself: a cell is shown while its note sounds.
+- A video of another shape than the picture is fitted inside it. The area around it is see-through, not black.
+- With THIS ONE chosen, the sampler is shown alone and at full opacity, and the STACK controls are greyed out. Its layer settings still apply when another sampler shows or exports the stack.
+- The picture's size and frame rate are those of the lowest layer, unless SIZE and FPS say otherwise.
 
 ### Capture
 
 A capture is one pass of the song. The plug-in writes down which frame every note showed (120 times a second), and keeps the sound the sampler made.
 
-1. Click ARM CAPTURE. The button now says "ARMED: press play" (DISARM takes it back).
+1. Click ARM CAPTURE (ARM ALL when there are several samplers). The button now says "ARMED: press play" (DISARM takes it back).
 2. Play in Live. The capture starts with the transport and runs for as long as Live plays.
 3. Stop Live (or click STOP in the dock). The dock shows the take and its length.
 
 - Capturing needs a video file loaded in the sampler.
-- There is one take at a time: NEW CAPTURE replaces it. The take is not saved with the Live Set, so export it before closing Live.
+- With ALL SAMPLERS chosen, one click arms every Bebo Sampler in the Live Set, and one pass of the song gives each of them a take. It does not matter which sampler's window is used. Samplers with an audio file are captured too, for their sound.
+- There is one take per sampler at a time: NEW CAPTURE replaces it (with ALL SAMPLERS, all of them). The take is not saved with the Live Set, so export it before closing Live.
 - A very long capture can run out of room. The dock then says "The capture ran out of room and ends early", and the take holds the part before that.
 
 ### Export
 
-EXPORT MP4 writes the take as an MP4 file (H.264 video and AAC audio). It can be clicked once there is a take.
+EXPORT MP4 writes the take as an MP4 file (H.264 video and AAC audio). It can be clicked once there is a take. With ALL SAMPLERS chosen, it writes the takes of all samplers as one video, layered as in the preview, each at its own place in the song.
 
-- SIZE: Source (the size of the video file), 1920 x 1080, 1280 x 720, 1080 x 1920 (vertical) or 1080 x 1080 (square). A picture of another shape is fitted inside, with black around it.
-- FPS: Source (the frame rate of the video file), 24, 25, 30, 50 or 60.
+- SIZE: Source size (the size of the video file), 1920 x 1080, 1280 x 720, 1080 x 1920 (9:16) or 1080 x 1080 (1:1). A picture of another shape is fitted inside, with black around it.
+- The box beside SIZE is the frame rate: Source fps (the frame rate of the video file), 24, 25, 30, 50 or 60.
 - AUDIO:
-  - Sampler output: the sound this sampler made during the capture, as it left the plug-in (before the track's other devices).
+  - Sampler output: the sound the sampler made during the capture, as it left the plug-in (before the track's other devices). With ALL SAMPLERS, the sound of all of them, mixed.
   - Audio file...: any audio file, for example the whole song exported from Live. It starts where the capture started, so export the song from the same position.
   - None: a video without sound.
 - CANCEL stops an export that is running.
 - When the file is saved, SHOW IN FOLDER opens its folder, and the file can be dragged from the DRAG INTO LIVE strip onto a track in Live.
 
-The export holds this sampler's video only. To put several samplers or other pictures together, export each one and combine the files in a video editor (or in Live's Arrangement).
+The export holds the pictures of the Bebo Samplers only. To add other pictures, combine the file with them in a video editor.
 
 ### Chord video
 
@@ -201,8 +218,8 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 
 - No scripts are needed. Open Sample opens a file dialog by itself.
 - The picture is in the plug-in (the VIDEO dock or its window), not in the host's video window, and there are no "TOBO video" tracks.
-- A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the sampler's video only, not the rest of the project's.
-- Each instance has its own video. In REAPER, the instances of a project share one.
+- A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the samplers' videos only, not the rest of the project's.
+- Each instance is a layer with its own place, opacity and blend, set in its STACK section. In REAPER, the instances share one video window and the tracks' order decides.
 - The look: a dark theme with coloured labels, and a logo of its own.
 - Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
 
@@ -214,6 +231,8 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 - **The dock says "Load a video file in the sampler to see it here" or "Sound only: no picture to show":** the loaded sample is an audio file. The sampler still plays it.
 - **ARM CAPTURE says "Capturing needs a video file loaded in the sampler":** load a video file first.
 - **EXPORT MP4 cannot be clicked:** there is no take yet ("Capture a take first"). Arm, play in Live, and stop.
+- **A sampler's picture disappears between its notes:** it is not the lowest layer of the stack, and its SILENT is Auto. Set SILENT to Keep picture, or choose THIS ONE to see it alone.
+- **The button stays on DISARM after a capture:** one of the samplers did not see Live play (its device or track is off, for example). Click DISARM; the takes of the others are kept.
 - **The exported video's sound is only the sampler:** that is "Sampler output". Export the song from Live as an audio file and choose it with AUDIO > Audio file...
 - **The picture stutters with VIDEO TRACKS above 1:** use fewer video tracks, or a smaller copy of the video file. The export is not affected: it reads every frame it needs.
 

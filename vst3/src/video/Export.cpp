@@ -29,12 +29,13 @@ struct SlotTrack {
     std::vector<double> want;      // NaN: nothing
     std::vector<float> weight;
     std::vector<uint8_t> turn;
+    std::vector<uint8_t> on;       // 1: a note holds the picture in that frame
 };
 
 struct Plan {
     int nslot = 1;
     bool layers = false;
-    int64_t frames = 0;
+    int64_t fa = 0, fb = -1;       // the frames the take covers
     SlotTrack slot[16];
 };
 
@@ -94,17 +95,15 @@ struct Log {
     }
 };
 
-bool makePlan(const Take &take, double fps, Plan &plan)
+// The pictures of a take for `nf` frames that begin at song position `T0`.
+void makePlan(const Take &take, double fps, double T0, int64_t nf, Plan &plan)
 {
     const Log log(take);
-    const double T = take.tStart;
-    const int64_t f1 = (int64_t)std::floor(((double)take.kmax / kRecHz - T) * fps);
-    if (f1 < 0)
-        return false;
-    const int64_t nf = f1 + 1;
-    plan.frames = nf;
     plan.nslot = take.nslot;
     plan.layers = take.layers;
+    plan.fa = std::max<int64_t>(0, (int64_t)std::floor((take.tStart - T0) * fps));
+    plan.fb = std::min<int64_t>(nf - 1, (int64_t)std::floor(((double)take.kmax / kRecHz - T0) * fps));
+    const int64_t fa = plan.fa, fb = plan.fb;
     const double none = std::numeric_limits<double>::quiet_NaN();
 
     for (int s = 0; s < take.nslot; ++s) {
@@ -112,14 +111,16 @@ bool makePlan(const Take &take, double fps, Plan &plan)
         tr.want.assign((size_t)nf, none);
         tr.weight.assign((size_t)nf, 0.0f);
         tr.turn.assign((size_t)nf, 0);
+        tr.on.assign((size_t)nf, 0);
 
         double first = none;
         int64_t ffirst = -1;
-        for (int64_t f = 0; f < nf; ++f) {
-            const double tm = T + ((double)f + 0.5) / fps;
+        for (int64_t f = fa; f <= fb; ++f) {
+            const double tm = T0 + ((double)f + 0.5) / fps;
             double h;
             if (log.headAt(tm, s, h) && h >= 0) {
                 tr.want[(size_t)f] = h;
+                tr.on[(size_t)f] = 1;
                 if (ffirst < 0) {
                     first = h;
                     ffirst = f;
@@ -132,25 +133,24 @@ bool makePlan(const Take &take, double fps, Plan &plan)
             continue;                                   // never played: its place stays black
 
         // A picture stays where it stopped. The single picture also shows before its first note.
-        const int64_t from = take.nslot == 1 ? 0 : ffirst;
+        const int64_t from = take.nslot == 1 ? fa : ffirst;
         double last = first;
-        for (int64_t f = from; f < nf; ++f) {
+        for (int64_t f = from; f <= fb; ++f) {
             if (std::isnan(tr.want[(size_t)f]))
                 tr.want[(size_t)f] = last;
             else
                 last = tr.want[(size_t)f];
         }
         int lt = -1;
-        for (int64_t f = ffirst; f < nf; ++f) {
+        for (int64_t f = ffirst; f <= fb; ++f) {
             int tv;
-            if (log.turnAt(T + ((double)f + 0.5) / fps, s, tv))
+            if (log.turnAt(T0 + ((double)f + 0.5) / fps, s, tv))
                 lt = tv;
             tr.turn[(size_t)f] = (uint8_t)(lt >= 0 ? (lt & 7) : 0);
         }
         for (int64_t f = from; f < ffirst; ++f)
             tr.turn[(size_t)f] = tr.turn[(size_t)ffirst];
     }
-    return true;
 }
 
 // ---------------------------------------------------------------- the file
@@ -172,9 +172,16 @@ struct Out {
     AVPacket *apkt = nullptr;
     int astream = -1;
 
-    // the take's own sound
-    std::unique_ptr<juce::FileInputStream> raw;
-    int64_t rawStart = 0, rawDone = 0, rawNeed = 0, rawFrames = 0;
+    // the takes' own sound: every one of them, added up
+    struct Raw {
+        std::unique_ptr<juce::FileInputStream> in;
+        double start = 0;          // where in the file (frames) the video begins
+        double ratio = 1;          // its frames to one frame of the mix
+        int64_t frames = 0;
+        std::vector<float> buf;
+    };
+    std::vector<Raw> raws;
+    int64_t rawDone = 0, rawNeed = 0;
     std::vector<float> rawBuf;
 
     int64_t totalOut = 0, produced = 0, encoded = 0;
@@ -241,11 +248,30 @@ struct Out {
         }
         const int n = (int)std::min<int64_t>(4096, rawNeed - rawDone);
         rawBuf.assign((size_t)n * 2, 0.0f);
-        const int64_t at = rawStart + rawDone;
-        const int64_t a = std::max<int64_t>(at, 0), b = std::min<int64_t>(at + n, rawFrames);
-        if (raw && b > a) {
-            raw->setPosition(a * 8);
-            raw->read(rawBuf.data() + (size_t)(a - at) * 2, (int)((b - a) * 8));
+        for (Raw &r : raws) {
+            // The stretch of the file these frames come from (at another rate than the mix: a line between neighbours).
+            const bool same = r.ratio == 1.0;
+            const double p0 = r.start + (double)rawDone * r.ratio;
+            const int64_t at = same ? (int64_t)std::llround(p0) : (int64_t)std::floor(p0);
+            const int span = same ? n : (int)std::ceil((double)n * r.ratio) + 2;
+            r.buf.assign((size_t)span * 2, 0.0f);
+            const int64_t a = std::max<int64_t>(at, 0), b = std::min<int64_t>(at + span, r.frames);
+            if (b <= a)
+                continue;
+            r.in->setPosition(a * 8);
+            r.in->read(r.buf.data() + (size_t)(a - at) * 2, (int)((b - a) * 8));
+            if (same) {
+                for (size_t i = 0; i < (size_t)n * 2; ++i)
+                    rawBuf[i] += r.buf[i];
+                continue;
+            }
+            for (int i = 0; i < n; ++i) {
+                const double p = r.start + (double)(rawDone + i) * r.ratio - (double)at;
+                const int64_t i0 = std::min<int64_t>(span - 2, std::max<int64_t>(0, (int64_t)std::floor(p)));
+                const float t = (float)std::min(1.0, std::max(0.0, p - (double)i0));
+                rawBuf[(size_t)i * 2] += r.buf[(size_t)i0 * 2] * (1.0f - t) + r.buf[(size_t)i0 * 2 + 2] * t;
+                rawBuf[(size_t)i * 2 + 1] += r.buf[(size_t)i0 * 2 + 1] * (1.0f - t) + r.buf[(size_t)i0 * 2 + 3] * t;
+            }
         }
         const uint8_t *in[1] = {(const uint8_t *)rawBuf.data()};
         pushConverted(in, n);
@@ -300,7 +326,7 @@ struct Out {
         if (!aenc)
             return;
         while (!srcEnd && produced < std::min(target, totalOut)) {
-            if (raw || rawNeed > 0)
+            if (rawNeed > 0)
                 produceRaw();
             else
                 produceFile();
@@ -340,9 +366,19 @@ Exporter::~Exporter()
 
 bool Exporter::start(std::shared_ptr<const Take> take, const ExportSettings &settings)
 {
-    if (isThreadRunning() || !take)
+    if (!take)
         return false;
-    m_take = std::move(take);
+    ExportLayer one;
+    one.take = std::move(take);
+    return start(std::vector<ExportLayer>{one}, settings);
+}
+
+bool Exporter::start(std::vector<ExportLayer> layers, const ExportSettings &settings)
+{
+    layers.erase(std::remove_if(layers.begin(), layers.end(), [](const ExportLayer &l) { return !l.take; }), layers.end());
+    if (isThreadRunning() || layers.empty())
+        return false;
+    m_layers = std::move(layers);
     m_settings = settings;
     m_progress = 0;
     m_finished = false;
@@ -374,7 +410,7 @@ void Exporter::run()
         const juce::ScopedLock lock(m_lock);
         m_error = err;
     }
-    m_take.reset();
+    m_layers.clear();
     m_finished = true;
 }
 
@@ -382,12 +418,28 @@ juce::String Exporter::work()
 {
     if (!ffmpegAvailable())
         return "The video libraries are missing.";
-    const Take &take = *m_take;
 
-    Compositor comp;
-    if (!comp.setFile(take.videoPath))
-        return "The video file could not be opened.";
-    const VideoInfo vi = comp.info();
+    // The layers that have pictures, from the bottom up. The video is as long as all the takes together: from where
+    // the first began in the song to where the last ended.
+    struct Pic {
+        const ExportLayer *layer;
+        uint64_t key;
+        Plan plan;
+    };
+    LayerStack stack;
+    std::vector<Pic> pics;
+    double T0 = 0, T1 = 0;
+    for (size_t i = 0; i < m_layers.size(); ++i) {
+        const Take &take = *m_layers[i].take;
+        const double a = take.tStart, b = (double)take.kmax / kRecHz;
+        T0 = i == 0 ? a : std::min(T0, a);
+        T1 = i == 0 ? b : std::max(T1, b);
+        if (isVideoFile(take.videoPath) && stack.layer(i + 1, take.videoPath))
+            pics.push_back(Pic{&m_layers[i], i + 1, Plan{}});
+    }
+    if (pics.empty())
+        return m_layers.size() == 1 ? "The video file could not be opened." : "None of the video files could be opened.";
+    const VideoInfo vi = stack.layer(pics[0].key, pics[0].layer->take->videoPath)->info();
 
     int W = m_settings.width > 0 ? m_settings.width : vi.width;
     int H = m_settings.height > 0 ? m_settings.height : vi.height;
@@ -401,10 +453,12 @@ juce::String Exporter::work()
     }
     const double fps = (double)fn / fd;
 
-    Plan plan;
-    if (!makePlan(take, fps, plan) || plan.frames < 1)
+    const int64_t frames = (int64_t)std::floor((T1 - T0) * fps) + 1;
+    if (frames < 1)
         return "The capture holds no pictures.";
-    const double seconds = (double)plan.frames / fps;
+    for (Pic &p : pics)
+        makePlan(*p.layer->take, fps, T0, frames, p.plan);
+    const double seconds = (double)frames / fps;
 
     Out o;
     const char *path = m_settings.outPath.c_str();
@@ -461,20 +515,33 @@ juce::String Exporter::work()
 
     // ---- sound
     bool wantAudio = false;
-    if (m_settings.audio == 0 && take.audioFile.existsAsFile() && take.audioFrames > 0 && take.audioRate > 0) {
-        o.raw.reset(new juce::FileInputStream(take.audioFile));
-        if (o.raw->openedOk()) {
-            o.rawFrames = take.audioFrames;
-            o.rawStart = (int64_t)std::llround((take.tStart - take.audioT0) * take.audioRate);
-            o.rawNeed = (int64_t)std::ceil(seconds * take.audioRate);
+    if (m_settings.audio == 0) {
+        // Every take's sound (a sampler without pictures is heard too), at the rate of the first.
+        double rate = 0;
+        for (const ExportLayer &l : m_layers) {
+            const Take &take = *l.take;
+            if (!take.audioFile.existsAsFile() || take.audioFrames < 1 || !(take.audioRate > 0))
+                continue;
+            Out::Raw r;
+            r.in.reset(new juce::FileInputStream(take.audioFile));
+            if (!r.in->openedOk())
+                continue;
+            if (rate == 0)
+                rate = take.audioRate;
+            r.frames = take.audioFrames;
+            r.ratio = take.audioRate / rate;
+            r.start = (T0 - take.audioT0) * take.audioRate;
+            o.raws.push_back(std::move(r));
+        }
+        if (!o.raws.empty()) {
+            o.rawNeed = (int64_t)std::ceil(seconds * rate);
             AVChannelLayout stereo;
             av_channel_layout_default(&stereo, 2);
-            swr_alloc_set_opts2(&o.swr, &stereo, AV_SAMPLE_FMT_FLTP, kOutRate, &stereo, AV_SAMPLE_FMT_FLT, (int)std::lround(take.audioRate),
-                                0, nullptr);
+            swr_alloc_set_opts2(&o.swr, &stereo, AV_SAMPLE_FMT_FLTP, kOutRate, &stereo, AV_SAMPLE_FMT_FLT, (int)std::lround(rate), 0, nullptr);
             if (o.swr && swr_init(o.swr) >= 0)
                 wantAudio = true;
-        } else {
-            o.raw.reset();
+            else
+                o.rawNeed = 0;
         }
     } else if (m_settings.audio == 1 && !m_settings.audioPath.empty()) {
         if (avformat_open_input(&o.afmt, m_settings.audioPath.c_str(), nullptr, nullptr) < 0)
@@ -537,22 +604,35 @@ juce::String Exporter::work()
 
     // ---- frame by frame
     std::vector<uint8_t> canvas((size_t)W * H * 4);
-    for (int64_t f = 0; f < plan.frames; ++f) {
+    std::vector<LayerView> views;
+    for (int64_t f = 0; f < frames; ++f) {
         if (threadShouldExit())
             return "Cancelled.";
 
-        Scene scene;
-        scene.n = plan.nslot;
-        scene.layers = plan.layers;
-        for (int s = 0; s < plan.nslot; ++s) {
-            const SlotTrack &tr = plan.slot[s];
-            if (tr.want.empty() || std::isnan(tr.want[(size_t)f]))
-                continue;
-            scene.slot[s].head = tr.want[(size_t)f];
-            scene.slot[s].weight = tr.weight[(size_t)f];
-            scene.slot[s].turn = tr.turn[(size_t)f];
+        views.clear();
+        for (const Pic &p : pics) {
+            if (f < p.plan.fa || f > p.plan.fb)
+                continue;                               // (the song is not in this take here)
+            LayerView v;
+            v.key = p.key;
+            v.path = p.layer->take->videoPath;
+            v.opacity = p.layer->opacity;
+            v.blend = p.layer->blend;
+            v.scene.n = p.plan.nslot;
+            v.scene.layers = p.plan.layers;
+            for (int s = 0; s < p.plan.nslot; ++s) {
+                const SlotTrack &tr = p.plan.slot[s];
+                if (tr.want.empty() || std::isnan(tr.want[(size_t)f]))
+                    continue;
+                if (p.layer->hide && !p.plan.layers && !tr.on[(size_t)f])
+                    continue;
+                v.scene.slot[s].head = tr.want[(size_t)f];
+                v.scene.slot[s].weight = tr.weight[(size_t)f];
+                v.scene.slot[s].turn = tr.turn[(size_t)f];
+            }
+            views.push_back(std::move(v));
         }
-        comp.render(scene, canvas.data(), W, H, W * 4);
+        stack.render(views, canvas.data(), W, H, W * 4);
 
         if (av_frame_make_writable(o.vframe) < 0)
             return "Out of memory.";
@@ -567,7 +647,7 @@ juce::String Exporter::work()
         o.audioAdvance((int64_t)std::ceil((double)(f + 1) / fps * kOutRate), false);
         if (o.failed)
             return "Writing the file failed (is the disk full?).";
-        m_progress = (float)((double)(f + 1) / (double)plan.frames);
+        m_progress = (float)((double)(f + 1) / (double)frames);
     }
 
     avcodec_send_frame(o.venc, nullptr);

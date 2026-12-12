@@ -57,6 +57,21 @@ public:
         setColour(juce::TextButton::textColourOffId, text);
         setColour(juce::TextButton::textColourOnId, onBlock);
     }
+    int getSliderThumbRadius(juce::Slider &) override { return 5; }
+    void drawLinearSlider(juce::Graphics &g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider &s) override
+    {
+        const float a = s.isEnabled() ? 1.0f : 0.4f;
+        const float cy = (float)y + (float)h * 0.5f;
+        const juce::Rectangle<float> track((float)x - 4.0f, cy - 3.0f, (float)w + 8.0f, 6.0f);
+        g.setColour(well);
+        g.fillRoundedRectangle(track, 3.0f);
+        g.setColour(line);
+        g.drawRoundedRectangle(track, 3.0f, 1.0f);
+        g.setColour(accent.withAlpha(a));
+        g.fillRoundedRectangle(track.withRight(pos), 3.0f);
+        g.setColour(text.withAlpha(a));
+        g.fillRoundedRectangle(pos - 4.0f, cy - 8.0f, 8.0f, 16.0f, 2.0f);
+    }
     juce::Font getComboBoxFont(juce::ComboBox &) override { return font(13.0f); }
     juce::Font getPopupMenuFont() override { return font(13.0f); }
     juce::Font getTextButtonFont(juce::TextButton &, int) override { return font(12.0f, true); }

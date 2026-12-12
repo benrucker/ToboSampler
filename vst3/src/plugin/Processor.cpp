@@ -116,8 +116,12 @@ private:
 
 ToboProcessor::ToboProcessor()
     : juce::AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      m_capture(m_engine), m_monitor(m_engine)
+      m_capture(m_engine), m_monitor(m_engine, m_member)
 {
+    m_member.engine = &m_engine;
+    m_member.capture = &m_capture;
+    m_member.changed = [this] { stateChanged(); };
+
     const std::string jsfx = tobo::moduleDirectory() + "/../Resources/ToboSampler.jsfx";
     if (!m_engine.load(jsfx))
         m_loadError = juce::String::fromUTF8(m_engine.lastError().c_str());
@@ -128,11 +132,13 @@ ToboProcessor::ToboProcessor()
         addParameter(p);
     }
     m_gestureAt.assign(m_params.size(), 0);
+    tobo::Stage::get().join(m_member);
     startTimerHz(30);
 }
 
 ToboProcessor::~ToboProcessor()
 {
+    tobo::Stage::get().leave(m_member);
     stopTimer();
     m_monitorWindow.reset();
 }
@@ -287,7 +293,14 @@ void ToboProcessor::getStateInformation(juce::MemoryBlock &dest)
     out.writeInt((int)blob.size());
     if (!blob.empty())
         out.write(blob.data(), blob.size());
-    out.writeString(uiToTree(m_ui).toXmlString());
+    juce::ValueTree t = uiToTree(m_ui);
+    const tobo::LayerSettings ls = tobo::Stage::get().settings(m_member);
+    t.setProperty("scope", m_ui.scope, nullptr);
+    t.setProperty("lorder", ls.order, nullptr);
+    t.setProperty("lopacity", ls.opacity, nullptr);
+    t.setProperty("lblend", ls.blend, nullptr);
+    t.setProperty("lsilent", ls.silent, nullptr);
+    out.writeString(t.toXmlString());
 }
 
 void ToboProcessor::setStateInformation(const void *data, int size)
@@ -307,6 +320,13 @@ void ToboProcessor::setStateInformation(const void *data, int size)
     const juce::ValueTree t = juce::ValueTree::fromXml(in.readString());
     if (t.isValid()) {
         uiFromTree(t, m_ui);
+        m_ui.scope = juce::jlimit(0, 1, (int)t.getProperty("scope", 0));
+        tobo::Stage &stage = tobo::Stage::get();
+        if (t.hasProperty("lorder"))
+            stage.setOrder(m_member, (int)t.getProperty("lorder"));
+        stage.setLook(m_member, juce::jlimit(0.0, 1.0, (double)t.getProperty("lopacity", 1.0)),
+                      juce::jlimit(0, (int)tobo::Blend::Count - 1, (int)t.getProperty("lblend", 0)),
+                      juce::jlimit(0, 2, (int)t.getProperty("lsilent", 0)));
         applyMonitorAspect();
     }
 }
@@ -329,6 +349,12 @@ void ToboProcessor::applyMonitorAspect()
     int w, h;
     exportSizeOf(m_ui.exportSize, w, h);
     m_monitor.setAspect(w, h);
+    m_monitor.setAll(m_ui.scope == 0);
+}
+
+void ToboProcessor::stateChanged()
+{
+    updateHostDisplay(juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 void ToboProcessor::showMonitorWindow(bool show)

@@ -1,5 +1,5 @@
-// The video side of the window: the picture as it plays (what REAPER's video window showed), the capture pass and the
-// export to a video file (what REAPER's render did).
+// The video side of the window: the picture as it plays (what REAPER's video window showed), the stack that the
+// samplers of the host make together, the capture pass and the export to a video file (what REAPER's render did).
 #pragma once
 
 #include "Processor.h"
@@ -36,6 +36,16 @@ private:
     bool m_dragging = false;
 };
 
+// A step up or down the stack.
+class StepButton : public juce::Button {
+public:
+    explicit StepButton(bool up) : juce::Button(up ? "up" : "down"), m_up(up) {}
+    void paintButton(juce::Graphics &g, bool over, bool down) override;
+
+private:
+    bool m_up;
+};
+
 class VideoDock : public juce::Component, private juce::Timer {
 public:
     static constexpr int kWidth = 360;
@@ -51,15 +61,24 @@ public:
 private:
     void timerCallback() override;
     void refresh();
+    void setScope(int scope);
+    void lookChanged();
     void captureClicked();
     void exportClicked();
     void audioChoiceChanged();
+    void showAudioName();
+    // What an export would hold now, from the bottom up.
+    void exportLayers(std::vector<tobo::ExportLayer> &out);
     void startExport(const juce::File &out);
 
     ToboProcessor &m_proc;
     theme::Look m_look;
     MonitorView m_monitor;
+    juce::TextButton m_scopeAll{"ALL SAMPLERS"}, m_scopeThis{"THIS ONE"};
     juce::TextButton m_popout{"POP OUT"};
+    StepButton m_up{true}, m_down{false};
+    juce::Slider m_opacity;
+    juce::ComboBox m_blend, m_silent;
     juce::TextButton m_capture{"ARM CAPTURE"};
     juce::ComboBox m_size, m_fps, m_audio;
     juce::TextButton m_export{"EXPORT MP4..."};
@@ -67,8 +86,8 @@ private:
     FileChip m_chip;
     std::unique_ptr<juce::FileChooser> m_chooser;
 
-    juce::String m_info1, m_info2, m_capStatus, m_capHint, m_expStatus;
-    bool m_capLive = false, m_expError = false;
+    juce::String m_info1, m_info2, m_place, m_capStatus, m_capHint, m_expStatus;
+    bool m_capLive = false, m_expError = false, m_canExport = false;
     juce::File m_lastOut;
     bool m_wasExporting = false;
     int m_blink = 0;

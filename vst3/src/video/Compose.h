@@ -3,8 +3,10 @@
 #pragma once
 
 #include "VideoSource.h"
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace tobo {
 
@@ -34,8 +36,12 @@ public:
     bool ok() const { return m_ok; }
     const VideoInfo &info() const { return m_info; }
 
-    // BGRA, opaque.
-    void render(const Scene &scene, uint8_t *dst, int w, int h, int stride);
+    // What is under the pictures: black, nothing (see-through: alpha is 255 where a picture is and 0 elsewhere), or
+    // whatever `dst` holds already (not for the layers of the grain video, which are an average of their own).
+    enum class Ground { Black, Clear, Keep };
+
+    // BGRA.
+    void render(const Scene &scene, uint8_t *dst, int w, int h, int stride, Ground ground = Ground::Black);
 
 private:
     VideoSource *source(int slot, int total);
@@ -46,6 +52,40 @@ private:
     VideoInfo m_info;
     std::unique_ptr<VideoSource> m_src[16];
     int m_threadsFor = 0;
+};
+
+// ---------------------------------------------------------------- several samplers, one over the other
+
+enum class Blend { Normal, Screen, Add, Multiply, Lighten, Darken, Difference, Count };
+
+// One sampler's pictures as a layer of the stack.
+struct LayerView {
+    uint64_t key = 0;          // whose it is
+    std::string path;
+    Scene scene;
+    double opacity = 1;
+    int blend = 0;
+
+    bool operator==(const LayerView &o) const
+    {
+        return key == o.key && opacity == o.opacity && blend == o.blend && path == o.path && scene == o.scene;
+    }
+};
+
+class LayerStack {
+public:
+    // The compositor of a layer's file, opened when first asked for. Null when the file has no pictures.
+    Compositor *layer(uint64_t key, const std::string &path);
+    // Lets go of the files of everyone not named.
+    void keepOnly(const std::vector<uint64_t> &keys);
+    void clear() { m_comp.clear(); }
+
+    // BGRA, opaque: the layers from the first (the bottom) to the last, on black.
+    void render(const std::vector<LayerView> &layers, uint8_t *dst, int w, int h, int stride);
+
+private:
+    std::map<uint64_t, std::unique_ptr<Compositor>> m_comp;
+    std::vector<uint8_t> m_scratch;
 };
 
 } // namespace tobo

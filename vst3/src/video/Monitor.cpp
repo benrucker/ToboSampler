@@ -5,7 +5,7 @@
 
 namespace tobo {
 
-Monitor::Monitor(Engine &engine) : juce::Thread("TOBO monitor"), m_engine(engine)
+Monitor::Monitor(Engine &engine, StageMember &member) : juce::Thread("TOBO monitor"), m_engine(engine), m_member(member)
 {
     startThread(juce::Thread::Priority::low);
 }
@@ -37,6 +37,15 @@ void Monitor::setAspect(int w, int h)
     m_aspectH = h;
 }
 
+void Monitor::setAll(bool all)
+{
+    {
+        const juce::ScopedLock lock(m_lock);
+        m_all = all;
+    }
+    notify();
+}
+
 juce::Image Monitor::image()
 {
     const juce::ScopedLock lock(m_lock);
@@ -51,17 +60,18 @@ Monitor::Status Monitor::status()
 
 void Monitor::run()
 {
-    Compositor comp;
-    Scene last;
+    LayerStack stack;
+    std::vector<LiveLayer> live;
+    std::vector<LayerView> views, last;
+    std::vector<uint64_t> keys;
     int lastW = 0, lastH = 0;
-    bool drawn = false;
-    double fileCount = -1;
-    int sinceCheck = 1000, idle = 0;
+    bool drawn = false, told = false, measured = false;
+    int idle = 0;
     std::string path;
-    double g[100];
 
     while (!threadShouldExit()) {
         int cw = 0, ch = 0, aw = 0, ah = 0;
+        bool all = true;
         {
             const juce::ScopedLock lock(m_lock);
             for (auto &c : m_clients) {
@@ -70,110 +80,128 @@ void Monitor::run()
             }
             aw = m_aspectW;
             ah = m_aspectH;
+            all = m_all;
         }
 
         if (!m_engine.isLoaded()) {
             wait(200);
             continue;
         }
+        const bool looking = cw >= 8 && ch >= 8;
 
-        // Which file: the sampler counts up when it loads one.
-        const double count = m_engine.gmem(98);
-        if (count != fileCount || ++sinceCheck > 60) {
-            fileCount = count;
-            sinceCheck = 0;
-            std::string now = m_engine.loadedPath();
-            if (now != path) {
-                path = now;
-                drawn = false;
-                if (cw > 0)
-                    comp.setFile(isVideoFile(path) ? path : std::string());
-                else
-                    comp.setFile(std::string());
-                const VideoInfo vi = comp.info();
+        // Everyone on the stage (nobody looking: this sampler alone, for the name of its file).
+        Stage::get().live(live, looking && all ? nullptr : &m_member);
+        const LiveLayer *mine = nullptr;
+        for (const LiveLayer &l : live)
+            if (l.uid == m_member.uid)
+                mine = &l;
+
+        // This sampler's own file.
+        if (mine && (!told || mine->path != path)) {
+            path = mine->path;
+            told = true;
+            measured = false;
+            {
                 const juce::ScopedLock lock(m_lock);
-                m_status = Status{};
-                m_status.video = isVideoFile(path);
-                m_status.file = juce::File(juce::String::fromUTF8(path.c_str())).getFileName();
-                m_status.width = vi.width;
-                m_status.height = vi.height;
-                m_status.fps = vi.fps;
-                m_status.duration = vi.duration;
-                if (!comp.ok())
-                    m_image = juce::Image();
-                sendChangeMessage();
+                Status s;
+                s.video = mine->video;
+                s.file = juce::File(juce::String::fromUTF8(path.c_str())).getFileName();
+                s.picture = m_status.picture;
+                s.samplers = m_status.samplers;
+                m_status = s;
             }
+            sendChangeMessage();
         }
 
-        if (cw < 8 || ch < 8) {
+        if (!looking) {
             // Nobody looking: after a while the decoders are let go.
             if (++idle == 150) {
-                comp.setFile(std::string());
+                stack.clear();
                 drawn = false;
+                measured = false;
             }
             wait(100);
             continue;
         }
         idle = 0;
-        if (!comp.ok() && isVideoFile(path) && comp.file() != path) {
-            comp.setFile(path);
-            const VideoInfo vi = comp.info();
-            const juce::ScopedLock lock(m_lock);
-            m_status.width = vi.width;
-            m_status.height = vi.height;
-            m_status.fps = vi.fps;
-            m_status.duration = vi.duration;
-            drawn = false;
+
+        // The pictures of everyone in view, from the bottom up.
+        views.clear();
+        keys.clear();
+        for (const LiveLayer &l : live) {
+            if (!l.video)
+                continue;
+            keys.push_back(l.uid);
+            Compositor *c = stack.layer(l.uid, l.path);
+            if (!c)
+                continue;
+            if (&l == mine && !measured) {
+                measured = true;
+                const VideoInfo vi = c->info();
+                {
+                    const juce::ScopedLock lock(m_lock);
+                    m_status.width = vi.width;
+                    m_status.height = vi.height;
+                    m_status.fps = vi.fps;
+                    m_status.duration = vi.duration;
+                }
+                sendChangeMessage();
+            }
+            LayerView v;
+            v.key = l.uid;
+            v.path = l.path;
+            v.scene = l.shown();
+            v.opacity = l.opacity;
+            v.blend = l.blend;
+            views.push_back(std::move(v));
         }
-        if (!comp.ok()) {
+        stack.keepOnly(keys);
+
+        if (views.empty()) {
+            bool tell = false;
+            {
+                const juce::ScopedLock lock(m_lock);
+                if (m_status.picture || m_image.isValid()) {
+                    m_image = juce::Image();
+                    m_status.picture = false;
+                    m_status.samplers = 0;
+                    m_status.mode = 0;
+                    tell = true;
+                }
+            }
+            if (tell)
+                sendChangeMessage();
+            drawn = false;
             wait(100);
             continue;
         }
 
-        // Where everything is right now.
-        Scene scene;
-        const int nvid = (int)std::floor(m_engine.gmem(91) + 0.5);
-        m_engine.readGmem(9300, g, 100);
-        if (nvid >= 2) {
-            scene.n = std::min(16, nvid);
-            scene.layers = g[80] == 1;
-            const int turn0 = (int)std::floor(g[81] + 0.5);
-            for (int k = 0; k < scene.n; ++k) {
-                SlotView &v = scene.slot[k];
-                v.head = g[k];
-                v.weight = g[16 + k] == 1 ? std::min(1.0, std::max(0.0, g[64 + k])) : 0.0;
-                v.turn = scene.layers ? turn0 : (int)std::floor(g[81 + k] + 0.5);
-                v.turn = std::min(7, std::max(0, v.turn));
-            }
-        } else {
-            scene.n = 1;
-            scene.slot[0].head = std::max(0.0, m_engine.gmem(1));
-            scene.slot[0].turn = std::min(7, std::max(0, (int)std::floor(g[81] + 0.5)));
-        }
-
-        // The canvas: the asked shape, as large as the largest looker (no larger than full HD).
-        const VideoInfo vi = comp.info();
+        // The canvas: the asked shape (else the bottom picture's), as large as the largest looker (no larger than full HD).
+        const VideoInfo vi = stack.layer(views[0].key, views[0].path)->info();
         const double sw = aw > 0 && ah > 0 ? aw : vi.width, sh = aw > 0 && ah > 0 ? ah : vi.height;
         cw = std::min(cw, 1920);
         ch = std::min(ch, 1080);
         const double k = std::min(cw / sw, ch / sh);
         const int W = std::max(16, (int)std::lround(sw * k)), H = std::max(16, (int)std::lround(sh * k));
 
-        if (!drawn || scene != last || W != lastW || H != lastH) {
+        if (!drawn || W != lastW || H != lastH || !(views == last)) {
             juce::Image img(juce::Image::ARGB, W, H, false, juce::SoftwareImageType());
             {
                 juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
-                comp.render(scene, bd.data, W, H, bd.lineStride);
+                stack.render(views, bd.data, W, H, bd.lineStride);
             }
-            last = scene;
+            last = views;
             lastW = W;
             lastH = H;
             drawn = true;
             {
                 const juce::ScopedLock lock(m_lock);
                 m_image = img;
-                m_status.mode = scene.n == 1 ? 1 : (scene.layers ? 3 : 2);
-                m_status.n = scene.n;
+                m_status.picture = true;
+                m_status.samplers = (int)views.size();
+                const bool own = mine && mine->video && m_status.width > 0;
+                m_status.mode = !own ? 0 : mine->scene.n == 1 ? 1 : (mine->scene.layers ? 3 : 2);
+                m_status.n = own ? mine->scene.n : 1;
             }
             sendChangeMessage();
         }

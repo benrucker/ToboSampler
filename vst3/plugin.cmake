@@ -42,6 +42,8 @@ target_sources(ToboSampler PRIVATE
     "src/video/Compose.h"
     "src/video/Monitor.cpp"
     "src/video/Monitor.h"
+    "src/video/Stage.cpp"
+    "src/video/Stage.h"
     "src/video/Capture.cpp"
     "src/video/Capture.h"
     "src/video/Export.cpp"
@@ -89,13 +91,18 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_theme.py" "${TOBO_REPO}/ToboSampler.jsfx" ${_plates}
     COMMENT "The panel in its dark colours (the JSFX's drawing code and its pictures)"
     VERBATIM)
-# (the copies run at every build: a change to the pictures alone links nothing, so the PRE_LINK step below would miss it)
+# (the copies run at every build: a change to the pictures alone links nothing, so the PRE_LINK step below would miss it;
+# the test's copy too, or it shows the panel as it was when the test was last linked)
+set(TOBO_PT_DIR "${CMAKE_CURRENT_BINARY_DIR}/plugintest")
 set(TOBO_BUNDLE_RES "${CMAKE_CURRENT_BINARY_DIR}/ToboSampler_artefacts/$<CONFIG>/VST3/Bebo Sampler.vst3/Contents/Resources")
 add_custom_target(tobo_theme DEPENDS "${TOBO_THEME_DIR}/stamp.txt"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${TOBO_BUNDLE_RES}/gfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${TOBO_THEME_DIR}/ToboSampler.jsfx" "${TOBO_BUNDLE_RES}/ToboSampler.jsfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${TOBO_THEME_DIR}/gfx" "${TOBO_BUNDLE_RES}/gfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md" "${TOBO_BUNDLE_RES}/THIRD_PARTY.md"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${TOBO_PT_DIR}/Resources/gfx"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${TOBO_THEME_DIR}/ToboSampler.jsfx" "${TOBO_PT_DIR}/Resources/ToboSampler.jsfx"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${TOBO_THEME_DIR}/gfx" "${TOBO_PT_DIR}/Resources/gfx"
     VERBATIM)
 add_dependencies(ToboSampler_VST3 tobo_theme)
 
@@ -109,7 +116,6 @@ add_custom_command(TARGET ToboSampler_VST3 PRE_LINK
     VERBATIM)
 
 # ---- the plugin without a host (tests/plugintest.cpp): the same code, with its files laid out as in the bundle ----
-set(TOBO_PT_DIR "${CMAKE_CURRENT_BINARY_DIR}/plugintest")
 add_executable(tobo_plugintest "tests/plugintest.cpp")
 target_link_libraries(tobo_plugintest PRIVATE ToboSampler tobo_engine juce::juce_audio_utils juce::juce_gui_extra)
 target_include_directories(tobo_plugintest PRIVATE "src")

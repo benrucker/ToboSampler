@@ -135,11 +135,14 @@ void Compositor::blit(int slot, int total, const SlotView &v, uint8_t *dst, int 
     }
 }
 
-void Compositor::render(const Scene &scene, uint8_t *dst, int w, int h, int stride)
+void Compositor::render(const Scene &scene, uint8_t *dst, int w, int h, int stride, Ground ground)
 {
-    for (int r = 0; r < h; ++r) {
-        uint32_t *row = (uint32_t *)(dst + (size_t)r * stride);
-        std::fill(row, row + w, 0xFF000000u);
+    if (ground != Ground::Keep) {
+        const uint32_t under = ground == Ground::Black ? 0xFF000000u : 0u;
+        for (int r = 0; r < h; ++r) {
+            uint32_t *row = (uint32_t *)(dst + (size_t)r * stride);
+            std::fill(row, row + w, under);
+        }
     }
     if (!m_ok)
         return;
@@ -170,6 +173,93 @@ void Compositor::render(const Scene &scene, uint8_t *dst, int w, int h, int stri
         const int x0 = c * w / cols, x1 = (c + 1) * w / cols;
         const int y0 = r * h / rows, y1 = (r + 1) * h / rows;
         blit(k, n, scene.slot[k], dst, stride, x0, y0, x1 - x0, y1 - y0, 1.0);
+    }
+}
+
+// ---------------------------------------------------------------- the stack
+
+Compositor *LayerStack::layer(uint64_t key, const std::string &path)
+{
+    std::unique_ptr<Compositor> &c = m_comp[key];
+    if (!c)
+        c.reset(new Compositor);
+    return c->setFile(path) ? c.get() : nullptr;
+}
+
+void LayerStack::keepOnly(const std::vector<uint64_t> &keys)
+{
+    for (auto it = m_comp.begin(); it != m_comp.end();) {
+        if (std::find(keys.begin(), keys.end(), it->first) == keys.end())
+            it = m_comp.erase(it);
+        else
+            ++it;
+    }
+}
+
+static bool showsAnything(const Scene &s)
+{
+    const int n = std::min(16, std::max(1, s.n));
+    for (int k = 0; k < n; ++k) {
+        const SlotView &v = s.slot[k];
+        if (v.head >= 0 && (n == 1 || !s.layers || v.weight > 0))
+            return true;
+    }
+    return false;
+}
+
+static inline int blendOf(int mode, int d, int s)
+{
+    switch ((Blend)mode) {
+    case Blend::Screen: return 255 - ((255 - d) * (255 - s) + 127) / 255;
+    case Blend::Add: return std::min(255, d + s);
+    case Blend::Multiply: return (d * s + 127) / 255;
+    case Blend::Lighten: return std::max(d, s);
+    case Blend::Darken: return std::min(d, s);
+    case Blend::Difference: return std::abs(d - s);
+    default: return s;
+    }
+}
+
+// `src` (see-through where its alpha is 0) onto `dst`.
+static void blendOnto(uint8_t *dst, int dstStride, const uint8_t *src, int w, int h, int op, int mode)
+{
+    for (int r = 0; r < h; ++r) {
+        uint8_t *d = dst + (size_t)r * dstStride;
+        const uint8_t *s = src + (size_t)r * w * 4;
+        for (int c = 0; c < w; ++c, d += 4, s += 4) {
+            if (!s[3])
+                continue;
+            for (int i = 0; i < 3; ++i) {
+                const int b = blendOf(mode, d[i], s[i]);
+                d[i] = (uint8_t)(d[i] + ((b - d[i]) * op >> 8));
+            }
+        }
+    }
+}
+
+void LayerStack::render(const std::vector<LayerView> &layers, uint8_t *dst, int w, int h, int stride)
+{
+    for (int r = 0; r < h; ++r) {
+        uint32_t *row = (uint32_t *)(dst + (size_t)r * stride);
+        std::fill(row, row + w, 0xFF000000u);
+    }
+    bool untouched = true;
+    for (const LayerView &v : layers) {
+        Compositor *c = layer(v.key, v.path);
+        const int op = (int)std::lround(std::min(1.0, std::max(0.0, v.opacity)) * 256);
+        if (!c || op <= 0 || !showsAnything(v.scene))
+            continue;
+        // (the grain video's pictures are an average of their own: over another layer they are made apart first)
+        const bool average = v.scene.layers && v.scene.n > 1;
+        const bool straight = v.blend == (int)Blend::Normal && op >= 256 && (!average || untouched);
+        untouched = false;
+        if (straight) {
+            c->render(v.scene, dst, w, h, stride, Compositor::Ground::Keep);
+            continue;
+        }
+        m_scratch.resize((size_t)w * h * 4);
+        c->render(v.scene, m_scratch.data(), w, h, w * 4, Compositor::Ground::Clear);
+        blendOnto(dst, stride, m_scratch.data(), w, h, op, v.blend);
     }
 }
 
