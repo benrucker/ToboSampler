@@ -65,6 +65,7 @@ ToboEditor::ToboEditor(ToboProcessor &p) : juce::AudioProcessorEditor(p), m_proc
         m_keys = e.gmem(71) != 0;
         m_openSeen = e.gmem(80);
         m_panel.reset(new PanelView(m_proc));
+        m_panel->onLogo = [this] { showAbout(true); };
         addAndMakeVisible(*m_panel);
     }
     m_rail.reset(new Rail());
@@ -92,6 +93,7 @@ ToboEditor::~ToboEditor()
 {
     stopTimer();
     m_chooser.reset();
+    m_about.reset();
     m_dock.reset();
     m_rail.reset();
     m_panel.reset();
@@ -135,6 +137,31 @@ void ToboEditor::resized()
     m_dock->setTransform(t);
     m_dock->setBounds(kPanelW + kRailW, 0, VideoDock::kWidth, H);
     m_dock->layoutChanged();
+    if (m_about) {
+        m_about->setTransform(t);
+        m_about->setBounds(0, 0, W, H);
+        m_about->setCardCentre({kPanelW / 2, H / 2});
+    }
+}
+
+void ToboEditor::showAbout(bool show)
+{
+    if (!show) {
+        if (m_about)
+            m_about->close();
+        return;
+    }
+    if (!m_about) {
+        m_about.reset(new AboutCard());
+        // (the keys go back to the panel, where they were)
+        m_about->onClose = [this] {
+            if (m_panel)
+                m_panel->grabKeyboardFocus();
+        };
+        addChildComponent(*m_about);
+        resized();
+    }
+    m_about->open();
 }
 
 void ToboEditor::paint(juce::Graphics &g)

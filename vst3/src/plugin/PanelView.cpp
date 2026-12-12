@@ -98,11 +98,29 @@ void PanelView::mouse(const juce::MouseEvent &e)
     m_mods = modsOf(e.mods);
 }
 
+// The logo is part of the panel's still picture, and the panel has nothing to click there: a click on it opens the
+// About card. (15901, 15902: what of the panel is under the pointer, and its open menu; a tip or a menu's list can
+// lie over the logo.)
+bool PanelView::overLogo(juce::Point<float> at) const
+{
+    if (getWidth() < 8)
+        return false;
+    const float u = (float)getWidth() / 1152.0f;
+    return juce::Rectangle<float>(512.0f, 271.0f, 130.0f, 56.0f).contains(at / u) && m_engine.gmem(15901) == 0 && m_engine.gmem(15902) == 0;
+}
+
+void PanelView::mouseMove(const juce::MouseEvent &e)
+{
+    mouse(e);
+    setMouseCursor(onLogo && overLogo(e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
 void PanelView::mouseDown(const juce::MouseEvent &e)
 {
     if (!hasKeyboardFocus(false))
         grabKeyboardFocus();
     mouse(e);
+    m_logoDown = e.mods.isLeftButtonDown() && overLogo(e.position);
     const juce::ScopedLock lock(m_inLock);
     m_pressed |= m_buttons;
 }
@@ -112,8 +130,14 @@ void PanelView::mouseUp(const juce::MouseEvent &e)
     // The event still names the button that was just let go (that is how JUCE says which one it was). Taken as it is,
     // the panel would see the button held until the mouse next moved, and a click with a still hand would do nothing.
     mouse(e);
-    const juce::ScopedLock lock(m_inLock);
-    m_buttons = buttonsOf(juce::ModifierKeys::getCurrentModifiers());
+    {
+        const juce::ScopedLock lock(m_inLock);
+        m_buttons = buttonsOf(juce::ModifierKeys::getCurrentModifiers());
+    }
+    const bool logo = m_logoDown && overLogo(e.position);
+    m_logoDown = false;
+    if (logo && onLogo)
+        onLogo();
 }
 
 void PanelView::mouseEnter(const juce::MouseEvent &e)

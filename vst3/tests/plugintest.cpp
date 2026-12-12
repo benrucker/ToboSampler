@@ -504,6 +504,41 @@ static int testBody(const juce::String &media, const juce::String &second, const
         });
         rig.run(0.5, false);
         check(differ(v0, values()) == 0, "and a tap shorter than a frame flips it back: " + juce::String(differ(v0, values())) + " changed");
+
+        // ---- the About card: a click on the logo opens it, a click beside it closes it, and the panel under it is left alone
+        auto *te = dynamic_cast<ToboEditor *>(ed.get());
+        const float u = (float)ed->getHeight() / (float)ToboEditor::kPanelH;
+        const auto clickAt = [&](juce::Point<float> at) {
+            using MK = juce::ModifierKeys;
+            const auto put = [&](bool down) {
+                MK::currentModifiers = MK::currentModifiers.withoutMouseButtons().withFlags(down ? MK::leftButtonModifier : 0);
+                if (auto *peer = ed->getPeer())
+                    peer->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, at * u, MK::currentModifiers, juce::MouseInputSource::defaultPressure,
+                                           juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis());
+            };
+            onMsg([&] { put(false); });
+            rig.run(0.3, false);
+            onMsg([&] { put(true); });
+            rig.run(0.15, false);
+            onMsg([&] { put(false); });
+            rig.run(0.3, false);
+        };
+        const auto shown = [&] {
+            bool is = false;
+            onMsg([&] { is = te && te->aboutShown(); });
+            return is;
+        };
+        check(te && !shown(), "the About card is closed at first");
+        const std::vector<double> a0 = values();
+        clickAt({576.0f, 296.0f});
+        check(shown(), "a click on the logo opens it");
+        shot(ed.get(), outDir.getChildFile("w9_about.png"));
+        clickAt({455.0f, 286.0f});                              // (the SPEED switch is under the card there)
+        check(shown() && differ(a0, values()) == 0, "a click on the card leaves it open, and the switch under it alone");
+        clickAt(loop);
+        check(!shown() && differ(a0, values()) == 0, "a click beside the card closes it: " + juce::String(differ(a0, values())) + " changed");
+        clickAt({648.0f, 300.0f});
+        check(!shown(), "a click beside the logo does not open it");
     }
 
     // ---- the keyboard, the dock folded, the other page

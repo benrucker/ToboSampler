@@ -14,6 +14,7 @@ following, each under its own licence.
 | [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) (inside JUCE) | the plugin format | GPL-3.0 (or the Steinberg VST3 licence) |
 | [FFmpeg 8](https://ffmpeg.org) with libx264 | reads sound and video files, writes the exported video | GPL-3.0 (this build; the shared libraries next to the plugin) |
 | [stb](https://github.com/nothings/stb) (inside ysfx) | reads the panel's pictures | MIT / public domain |
+| Filter models from [Saike's JSFX](https://github.com/JoepVanlier/JSFX) (inside the JSFX) | the filter's eight models | MIT, see `LICENSE_Saike_filters.txt` |
 
 The FFmpeg libraries are the unmodified `win64-gpl-shared` build from <https://github.com/BtbN/FFmpeg-Builds>; their
 source is FFmpeg's own at the matching release. They can be replaced by any build of the same major versions.

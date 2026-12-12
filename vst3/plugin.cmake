@@ -27,6 +27,8 @@ juce_add_plugin(ToboSampler
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(ToboSampler PRIVATE
+    "src/plugin/About.cpp"
+    "src/plugin/About.h"
     "src/plugin/Processor.cpp"
     "src/plugin/Processor.h"
     "src/plugin/Editor.cpp"
@@ -100,6 +102,7 @@ add_custom_target(tobo_theme DEPENDS "${TOBO_THEME_DIR}/stamp.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${TOBO_THEME_DIR}/ToboSampler.jsfx" "${TOBO_BUNDLE_RES}/ToboSampler.jsfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${TOBO_THEME_DIR}/gfx" "${TOBO_BUNDLE_RES}/gfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md" "${TOBO_BUNDLE_RES}/THIRD_PARTY.md"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${TOBO_REPO}/LICENSE_Saike_filters.txt" "${TOBO_BUNDLE_RES}/LICENSE_Saike_filters.txt"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${TOBO_PT_DIR}/Resources/gfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${TOBO_THEME_DIR}/ToboSampler.jsfx" "${TOBO_PT_DIR}/Resources/ToboSampler.jsfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${TOBO_THEME_DIR}/gfx" "${TOBO_PT_DIR}/Resources/gfx"

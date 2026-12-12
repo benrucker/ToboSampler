@@ -6,6 +6,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -20,7 +21,7 @@ public:
     void paint(juce::Graphics &g) override;
     void resized() override;
 
-    void mouseMove(const juce::MouseEvent &e) override { mouse(e); }
+    void mouseMove(const juce::MouseEvent &e) override;
     void mouseDrag(const juce::MouseEvent &e) override { mouse(e); }
     void mouseDown(const juce::MouseEvent &e) override;
     void mouseUp(const juce::MouseEvent &e) override;
@@ -35,11 +36,14 @@ public:
     bool isInterestedInFileDrag(const juce::StringArray &) override { return true; }
     void filesDropped(const juce::StringArray &files, int x, int y) override;
 
+    std::function<void()> onLogo;      // the logo was clicked
+
 private:
     void run() override;
     void handleAsyncUpdate() override { repaint(); }
     void mouse(const juce::MouseEvent &e);
     void updateSize();
+    bool overLogo(juce::Point<float> at) const;
     static const char *dropFile(void *user, int32_t index);
 
     ToboProcessor &m_proc;
@@ -57,6 +61,7 @@ private:
     std::vector<std::string> m_dropNew;
     bool m_dropPending = false;
     std::atomic<bool> m_focus{false}, m_over{false};
+    bool m_logoDown = false;
 
     std::vector<std::string> m_drop;           // (the drawing thread's)
 

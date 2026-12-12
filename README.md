@@ -220,7 +220,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 - The picture is in the plug-in (the VIDEO dock or its window), not in the host's video window, and there are no "TOBO video" tracks.
 - A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the samplers' videos only, not the rest of the project's.
 - Each instance is a layer with its own place, opacity and blend, set in its STACK section. In REAPER, the instances share one video window and the tracks' order decides.
-- The look: a dark theme with coloured labels, and a logo of its own.
+- The look: a dark theme with coloured labels, and a logo of its own. A click on the logo opens an About card that credits TOBO SAMPLER and OtoSampler and links to them.
 - Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
 
 ## Troubleshooting
