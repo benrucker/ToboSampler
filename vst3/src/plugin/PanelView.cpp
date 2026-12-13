@@ -89,13 +89,47 @@ static uint32_t buttonsOf(const juce::ModifierKeys &m)
                       (m.isMiddleButtonDown() ? ysfx_button_middle : 0));
 }
 
+void PanelView::poke()
+{
+    ++m_inputSeq;
+    notify();
+}
+
+// Only the part of the picture that changed is painted again.
+void PanelView::handleAsyncUpdate()
+{
+    int x0, y0, x1, y1, fw, fh;
+    {
+        const juce::ScopedLock lock(m_frontLock);
+        x0 = m_dirtyX0;
+        y0 = m_dirtyY0;
+        x1 = m_dirtyX1;
+        y1 = m_dirtyY1;
+        fw = m_frontW;
+        fh = m_frontH;
+        m_dirtyX0 = m_dirtyY0 = m_dirtyX1 = m_dirtyY1 = 0;
+    }
+    if (fw <= 0 || fh <= 0 || m_image.getWidth() != fw || m_image.getHeight() != fh || (x0 == 0 && y0 == 0 && x1 >= fw && y1 >= fh)) {
+        repaint();
+        return;
+    }
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    const double kx = (double)getWidth() / fw, ky = (double)getHeight() / fh;
+    repaint(juce::Rectangle<int>::leftTopRightBottom((int)std::floor(x0 * kx) - 2, (int)std::floor(y0 * ky) - 2,
+                                                     (int)std::ceil(x1 * kx) + 2, (int)std::ceil(y1 * ky) + 2));
+}
+
 void PanelView::mouse(const juce::MouseEvent &e)
 {
-    const juce::ScopedLock lock(m_inLock);
-    m_mx = (int)std::floor(e.position.x * m_scale);
-    m_my = (int)std::floor(e.position.y * m_scale);
-    m_buttons = buttonsOf(e.mods);
-    m_mods = modsOf(e.mods);
+    {
+        const juce::ScopedLock lock(m_inLock);
+        m_mx = (int)std::floor(e.position.x * m_scale);
+        m_my = (int)std::floor(e.position.y * m_scale);
+        m_buttons = buttonsOf(e.mods);
+        m_mods = modsOf(e.mods);
+    }
+    poke();
 }
 
 // The logo is part of the panel's still picture, and the panel has nothing to click there: a click on it opens the
@@ -160,15 +194,21 @@ void PanelView::mouseExit(const juce::MouseEvent &e)
 void PanelView::mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w)
 {
     mouse(e);
-    const juce::ScopedLock lock(m_inLock);
-    m_wheel += w.deltaY;                       // (a notch is 60/256 here and 120 in the JSFX: ysfx multiplies by 512)
-    m_hwheel += w.deltaX;
+    {
+        const juce::ScopedLock lock(m_inLock);
+        m_wheel += w.deltaY;                   // (a notch is 60/256 here and 120 in the JSFX: ysfx multiplies by 512)
+        m_hwheel += w.deltaX;
+    }
+    poke();
 }
 
 void PanelView::modifierKeysChanged(const juce::ModifierKeys &mods)
 {
-    const juce::ScopedLock lock(m_inLock);
-    m_mods = modsOf(mods);
+    {
+        const juce::ScopedLock lock(m_inLock);
+        m_mods = modsOf(mods);
+    }
+    poke();
 }
 
 bool PanelView::keyPressed(const juce::KeyPress &key)
@@ -199,6 +239,7 @@ bool PanelView::keyPressed(const juce::KeyPress &key)
         const juce::ScopedLock lock(m_inLock);
         m_keys.push_back(code);
     }
+    poke();
     return typing || options;
 }
 
@@ -211,6 +252,7 @@ void PanelView::filesDropped(const juce::StringArray &files, int x, int y)
     m_dropPending = !m_dropNew.empty();
     m_mx = (int)std::floor(x * m_scale);
     m_my = (int)std::floor(y * m_scale);
+    poke();
 }
 
 const char *PanelView::dropFile(void *user, int32_t index)
@@ -231,6 +273,8 @@ void PanelView::run()
 {
     PanelBuffer &buf = m_proc.panelBuffer();
     std::vector<uint32_t> keys;
+    uint32_t seenInput = 0;
+    int still = 0;                 // frames in a row that changed nothing
 
     while (!threadShouldExit()) {
         const juce::uint32 t0 = juce::Time::getMillisecondCounter();
@@ -296,25 +340,75 @@ void PanelView::run()
                 dirty = true;
         }
 
-        bool first;
+        // What differs from the picture on screen is copied, and only that part is painted again.
+        bool changed = false;
         {
             const juce::ScopedLock lock(m_frontLock);
-            first = m_frontW != W || m_frontH != H;
-            if (dirty || first) {
+            const uint32_t *src = buf.pixels.data();
+            if (m_frontW != W || m_frontH != H) {
                 m_front.resize((size_t)W * H);
-                const uint32_t *s = buf.pixels.data();
                 uint32_t *d = m_front.data();
                 for (size_t i = 0, n = (size_t)W * H; i < n; ++i)
-                    d[i] = s[i] | 0xFF000000u;
+                    d[i] = src[i] | 0xFF000000u;
                 m_frontW = W;
                 m_frontH = H;
-                m_frontNew = true;
+                m_dirtyX0 = m_dirtyY0 = 0;
+                m_dirtyX1 = W;
+                m_dirtyY1 = H;
+                changed = true;
+            } else if (dirty) {
+                int x0 = W, y0 = H, x1 = 0, y1 = 0;
+                for (int y = 0; y < H; ++y) {
+                    const uint32_t *s = src + (size_t)y * W;
+                    uint32_t *d = m_front.data() + (size_t)y * W;
+                    int a = 0;
+                    while (a < W && (s[a] | 0xFF000000u) == d[a])
+                        ++a;
+                    if (a == W)
+                        continue;
+                    int b = W - 1;
+                    while (b > a && (s[b] | 0xFF000000u) == d[b])
+                        --b;
+                    for (int x = a; x <= b; ++x)
+                        d[x] = s[x] | 0xFF000000u;
+                    x0 = std::min(x0, a);
+                    x1 = std::max(x1, b + 1);
+                    y0 = std::min(y0, y);
+                    y1 = y + 1;
+                }
+                if (x1 > x0) {
+                    if (m_dirtyX1 > m_dirtyX0 && m_dirtyY1 > m_dirtyY0) {
+                        x0 = std::min(x0, m_dirtyX0);
+                        y0 = std::min(y0, m_dirtyY0);
+                        x1 = std::max(x1, m_dirtyX1);
+                        y1 = std::max(y1, m_dirtyY1);
+                    }
+                    m_dirtyX0 = x0;
+                    m_dirtyY0 = y0;
+                    m_dirtyX1 = x1;
+                    m_dirtyY1 = y1;
+                    changed = true;
+                }
             }
+            if (changed)
+                m_frontNew = true;
         }
-        if (dirty || first)
+        if (changed)
             triggerAsyncUpdate();
 
+        // The pace: up to 60 pictures a second while something moves or the panel is being used (and never more than
+        // half of the time spent drawing), about 15 when nothing has changed for a while. A touch wakes it at once.
+        const uint32_t input = m_inputSeq.load();
+        if (changed || input != seenInput)
+            still = 0;
+        else
+            ++still;
+        seenInput = input;
         const int spent = (int)(juce::Time::getMillisecondCounter() - t0);
-        wait(std::max(2, 33 - spent));
+        const int period = std::max(16, std::min(2 * spent, 100));
+        if (period > spent)
+            juce::Thread::sleep(period - spent);
+        if (still > 20 && !threadShouldExit())
+            wait(std::max(1, 66 - period));
     }
 }

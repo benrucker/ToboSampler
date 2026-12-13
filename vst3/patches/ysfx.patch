@@ -34,3 +34,299 @@ index d4305e5..92ab0bb 100644
      return 0;
  }
  
+diff --git i/sources/ysfx_api_gfx_lice.hpp w/sources/ysfx_api_gfx_lice.hpp
+index 94252e1..d9a5a09 100644
+--- i/sources/ysfx_api_gfx_lice.hpp
++++ w/sources/ysfx_api_gfx_lice.hpp
+@@ -39,6 +39,7 @@
+ #include <cmath>
+ #include <cstdio>
+ #include <cstring>
++#include <vector>
+ 
+ // help clangd to figure things out
+ #if defined(__CLANGD__)
+@@ -135,6 +136,43 @@ public:
+     int use_fonth;
+   }; 
+   WDL_TypedBuf<gfxFontStruct> m_gfx_fonts;
++
++  // Fonts are kept by face, size and style: a slot that goes back to a size it had before gets the font (and its
++  // glyphs) back instead of a new one from the system.
++  struct fontCacheEnt {
++    LICE_IFont *font;
++    char name[128];
++    char actual[128];
++    int size, flag, use_fonth;
++  };
++  std::vector<fontCacheEnt> m_fontcache;
++
++  // Pictures loaded from a file and not drawn on since: a scaled copy of one can be kept.
++  std::vector<LICE_IBitmap *> m_pristine;
++  struct scaleCacheEnt {
++    LICE_IBitmap *src, *bm;
++    float sx, sy, sw, sh;
++    int dw, dh;
++    unsigned int used;
++  };
++  scaleCacheEnt m_scalecache[4];
++  unsigned int m_scalecache_tick;
++  void ImageChanged(LICE_IBitmap *bm)
++  {
++    if (!bm) return;
++    for (size_t i = 0; i < m_pristine.size(); i++)
++      if (m_pristine[i] == bm) { m_pristine.erase(m_pristine.begin() + i); break; }
++    for (int i = 0; i < 4; i++)
++      if (m_scalecache[i].src == bm) m_scalecache[i].src = NULL;
++  }
++  bool CachedScaledBlit(LICE_IBitmap *dest, LICE_IBitmap *bm, int dx, int dy, int dw, int dh, const double *coords, float alpha, int mode);
++
++  // The four blits that average a double-size picture down (offsets 0,0 1,0 0,1 1,1 with 1, 1/2, 1/3, 1/4) as one pass.
++  struct {
++    LICE_IBitmap *src, *dest;
++    int dx, dy, dw, dh, sx, sy, stage;
++  } m_box;
++  bool BoxBlit(LICE_IBitmap *dest, LICE_IBitmap *bm, int dx, int dy, int dw, int dh, const double *coords, float alpha, int mode);
+   enum {
+     EELFONT_FLAG_BOLD = (1<<24),
+     EELFONT_FLAG_ITALIC = (2<<24),
+@@ -159,6 +197,7 @@ public:
+ 
+   void SetImageDirty(LICE_IBitmap *bm)
+   {
++    if (!m_pristine.empty()) ImageChanged(bm);
+     if (bm == m_framebuffer && !m_framebuffer_dirty)
+     {
+       if (m_gfx_clear && *m_gfx_clear > -1.0)
+@@ -223,6 +262,9 @@ eel_lice_state::eel_lice_state(NSEEL_VMCTX vm, void *ctx, int image_slots, int f
+   memset(m_gfx_images.Get(),0,m_gfx_images.GetSize()*sizeof(m_gfx_images.Get()[0]));
+   m_framebuffer=m_framebuffer_extra=0;
+   m_framebuffer_dirty=0;
++  memset(m_scalecache,0,sizeof(m_scalecache));
++  m_scalecache_tick=0;
++  memset(&m_box,0,sizeof(m_box));
+ 
+   m_gfx_r = NSEEL_VM_regvar(vm,"gfx_r");
+   m_gfx_g = NSEEL_VM_regvar(vm,"gfx_g");
+@@ -254,6 +296,7 @@ eel_lice_state::~eel_lice_state()
+   {
+     LICE__Destroy(m_framebuffer_extra);
+     LICE__Destroy(m_framebuffer);
++    for (int i = 0; i < 4; i++) if (m_scalecache[i].bm) LICE__Destroy(m_scalecache[i].bm);
+     int x;
+     for (x=0;x<m_gfx_images.GetSize();x++)
+     {
+@@ -265,7 +308,11 @@ eel_lice_state::~eel_lice_state()
+     int x;
+     for (x=0;x<m_gfx_fonts.GetSize();x++)
+     {
+-      if (m_gfx_fonts.Get()[x].font) LICE__DestroyFont(m_gfx_fonts.Get()[x].font);
++      m_gfx_fonts.Get()[x].font = NULL;
++    }
++    for (size_t i = 0; i < m_fontcache.size(); i++)
++    {
++      if (m_fontcache[i].font) LICE__DestroyFont(m_fontcache[i].font);
+     }
+   }
+ }
+@@ -837,8 +884,11 @@ EEL_F eel_lice_state::gfx_loadimg(void *opaque, int img, EEL_F loadFrom)
+       LICE_IBitmap *bm = LICE_LoadImage(fs.Get(),NULL,false);
+       if (bm)
+       {
++        ImageChanged(m_gfx_images.Get()[img]);
+         LICE__Destroy(m_gfx_images.Get()[img]);
+         m_gfx_images.Get()[img]=bm;
++        ImageChanged(bm);
++        m_pristine.push_back(bm);
+         return img;
+       }
+     }
+@@ -871,6 +921,7 @@ EEL_F eel_lice_state::gfx_setimgdim(int img, EEL_F *w, EEL_F *h)
+     }
+     else 
+     {
++      ImageChanged(bm);
+       rv=LICE__resize(bm,use_w,use_h);
+     }
+   }
+@@ -1003,8 +1054,21 @@ EEL_F eel_lice_state::gfx_setfont(void *opaque, int np, EEL_F **parms)
+       if (doCreate)
+       {
+         s->actual_fontname[0]=0;
+-        if (!s->font) s->font=LICE_CreateFont();
+-        if (s->font)
++        s->font=NULL;
++        for (size_t ci = 0; ci < m_fontcache.size(); ci++)
++        {
++          fontCacheEnt &e = m_fontcache[ci];
++          if (e.size == sz && e.flag == fontflag && !strcmp(e.name, s->last_fontname))
++          {
++            s->font = e.font;
++            s->use_fonth = e.use_fonth;
++            memcpy(s->actual_fontname, e.actual, sizeof(s->actual_fontname));
++            break;
++          }
++        }
++        const bool cachehit = s->font != NULL;
++        if (!cachehit) s->font=LICE_CreateFont();
++        if (s->font && !cachehit)
+         {
+           const int fw = (fontflag&EELFONT_FLAG_BOLD) ? FW_BOLD : FW_NORMAL;
+           const bool italic = !!(fontflag&EELFONT_FLAG_ITALIC);
+@@ -1058,6 +1122,29 @@ EEL_F eel_lice_state::gfx_setfont(void *opaque, int np, EEL_F **parms)
+             s->use_fonth=wdl_max(tm.tmHeight,1);
+             LICE__SetFromHFont(s->font,hf, (fontflag & ~EELFONT_FLAG_MASK) | 512 /*LICE_FONT_FLAG_OWNS_HFONT*/);
+           }
++          if (m_fontcache.size() >= 256)
++          {
++            // room for this one: the oldest font that no slot holds goes
++            for (size_t ci = 0; ci < m_fontcache.size(); ci++)
++            {
++              bool held = false;
++              for (int fi = 0; fi < m_gfx_fonts.GetSize() && !held; fi++) held = m_gfx_fonts.Get()[fi].font == m_fontcache[ci].font;
++              if (!held)
++              {
++                if (m_fontcache[ci].font) LICE__DestroyFont(m_fontcache[ci].font);
++                m_fontcache.erase(m_fontcache.begin() + ci);
++                break;
++              }
++            }
++          }
++          fontCacheEnt e;
++          e.font = s->font;
++          memcpy(e.name, s->last_fontname, sizeof(e.name));
++          memcpy(e.actual, s->actual_fontname, sizeof(e.actual));
++          e.size = sz;
++          e.flag = fontflag;
++          e.use_fonth = s->use_fonth;
++          m_fontcache.push_back(e);
+         }
+       }
+     }
+@@ -1161,11 +1248,125 @@ void eel_lice_state::gfx_blitext2(int np, EEL_F **parms, int blitmode)
+   }
+   else
+   {
++    const int dmode = getCurModeForBlit(isFromFB);
++    if (bm != dest && blitmode == 0)
++    {
++      if (BoxBlit(dest,bm,(int)coords[4],(int)coords[5],(int)coords[6],(int)coords[7],coords,(float)*m_gfx_a,dmode)) return;
++      if (!isFromFB && CachedScaledBlit(dest,bm,(int)coords[4],(int)coords[5],(int)coords[6],(int)coords[7],coords,(float)*m_gfx_a,dmode)) return;
++    }
+     LICE_ScaledBlit(dest,bm,(int)coords[4],(int)coords[5],(int)coords[6],(int)coords[7],
+-      (float)coords[0],(float)coords[1],(float)coords[2],(float)coords[3], (float)*m_gfx_a,getCurModeForBlit(isFromFB));
++      (float)coords[0],(float)coords[1],(float)coords[2],(float)coords[3], (float)*m_gfx_a,dmode);
+   }
+ }
+ 
++static inline LICE_pixel *eel_lice_row(LICE_IBitmap *bm, int y)
++{
++  LICE_pixel *p = bm->getBits();
++  if (!p) return NULL;
++  return p + (bm->isFlipped() ? bm->getHeight() - 1 - y : y) * (ptrdiff_t)bm->getRowSpan();
++}
++
++bool eel_lice_state::BoxBlit(LICE_IBitmap *dest, LICE_IBitmap *bm, int dx, int dy, int dw, int dh, const double *coords, float alpha, int mode)
++{
++  const int sx = (int)coords[0], sy = (int)coords[1];
++  const bool shape = mode == (LICE_BLIT_MODE_COPY|LICE_BLIT_USE_ALPHA) && dw > 0 && dh > 0 &&
++                     coords[0] == sx && coords[1] == sy && coords[2] == 2.0 * dw && coords[3] == 2.0 * dh &&
++                     !(int)dest->Extended(LICE_EXT_GET_SCALING,NULL) && !(int)bm->Extended(LICE_EXT_GET_SCALING,NULL);
++  if (!shape) { m_box.stage = 0; return false; }
++
++  if (m_box.stage > 0 && m_box.stage < 4 && m_box.src == bm && m_box.dest == dest &&
++      m_box.dx == dx && m_box.dy == dy && m_box.dw == dw && m_box.dh == dh &&
++      sx == m_box.sx + (m_box.stage & 1) && sy == m_box.sy + (m_box.stage >> 1) &&
++      fabs(alpha - 1.0f / (float)(m_box.stage + 1)) < 0.0005f)
++  {
++    m_box.stage = (m_box.stage + 1) & 3;      // (this one is already in the picture)
++    return true;
++  }
++  m_box.stage = 0;
++
++  if (fabs(alpha - 1.0f) > 0.000001f || sx < 0 || sy < 0 || sx + 2 * dw > bm->getWidth() || sy + 2 * dh > bm->getHeight()) return false;
++
++  int x0 = dx < 0 ? -dx : 0, y0 = dy < 0 ? -dy : 0;
++  int x1 = dw, y1 = dh;
++  if (dx + x1 > dest->getWidth()) x1 = dest->getWidth() - dx;
++  if (dy + y1 > dest->getHeight()) y1 = dest->getHeight() - dy;
++  if (!bm->getBits() || !dest->getBits()) return false;
++
++  for (int y = y0; y < y1; y++)
++  {
++    const LICE_pixel *a = eel_lice_row(bm, sy + 2 * y) + sx + 2 * x0;
++    const LICE_pixel *b = eel_lice_row(bm, sy + 2 * y + 1) + sx + 2 * x0;
++    LICE_pixel *d = eel_lice_row(dest, dy + y) + dx + x0;
++    for (int x = x0; x < x1; x++, a += 2, b += 2, d++)
++    {
++      const LICE_pixel p0 = a[0], p1 = a[1], p2 = b[0], p3 = b[1];
++      if ((((p0 & p1 & p2 & p3) >> (LICE_PIXEL_A*8)) & 0xff) == 0xff)
++      {
++        const LICE_pixel lo = (((p0 & 0x00FF00FF) + (p1 & 0x00FF00FF) + (p2 & 0x00FF00FF) + (p3 & 0x00FF00FF) + 0x00020002) >> 2) & 0x00FF00FF;
++        const LICE_pixel hi = ((((p0 >> 8) & 0x00FF00FF) + ((p1 >> 8) & 0x00FF00FF) + ((p2 >> 8) & 0x00FF00FF) + ((p3 >> 8) & 0x00FF00FF) + 0x00020002) >> 2) & 0x00FF00FF;
++        *d = lo | (hi << 8);
++      }
++      else
++      {
++        // a source that is not opaque: the same four steps, each weighted by its own alpha
++        const LICE_pixel ps[4] = { p0, p1, p2, p3 };
++        float c[4];
++        for (int k = 0; k < 4; k++) c[k] = (float)((*d >> (8*k)) & 0xff);
++        for (int st = 0; st < 4; st++)
++        {
++          const float w = (float)((ps[st] >> (LICE_PIXEL_A*8)) & 0xff) * (1.0f / 255.0f) / (float)(st + 1);
++          for (int k = 0; k < 4; k++) c[k] += ((float)((ps[st] >> (8*k)) & 0xff) - c[k]) * w;
++        }
++        LICE_pixel o = 0;
++        for (int k = 0; k < 4; k++) o |= (LICE_pixel)(int)(c[k] + 0.5f) << (8*k);
++        *d = o;
++      }
++    }
++  }
++
++  m_box.src = bm; m_box.dest = dest;
++  m_box.dx = dx; m_box.dy = dy; m_box.dw = dw; m_box.dh = dh;
++  m_box.sx = sx; m_box.sy = sy;
++  m_box.stage = 1;
++  return true;
++}
++
++bool eel_lice_state::CachedScaledBlit(LICE_IBitmap *dest, LICE_IBitmap *bm, int dx, int dy, int dw, int dh, const double *coords, float alpha, int mode)
++{
++  if ((mode & LICE_BLIT_FILTER_MASK) != LICE_BLIT_FILTER_BILINEAR || m_pristine.empty()) return false;
++  const float sx = (float)coords[0], sy = (float)coords[1], sw = (float)coords[2], sh = (float)coords[3];
++  if (dw < 64 || dh < 64 || dw > 8192 || dh > 8192 || sw <= 0 || sh <= 0) return false;
++  if (fabs(sw - dw) < 0.001 && fabs(sh - dh) < 0.001) return false;                     // (not scaled: nothing to keep)
++  if (sx < 0 || sy < 0 || sx + sw > bm->getWidth() || sy + sh > bm->getHeight()) return false;
++  bool pristine = false;
++  for (size_t i = 0; i < m_pristine.size() && !pristine; i++) pristine = m_pristine[i] == bm;
++  if (!pristine) return false;
++
++  scaleCacheEnt *e = NULL, *old = &m_scalecache[0];
++  for (int i = 0; i < 4 && !e; i++)
++  {
++    scaleCacheEnt &c = m_scalecache[i];
++    if (c.src == bm && c.bm && c.sx == sx && c.sy == sy && c.sw == sw && c.sh == sh && c.dw == dw && c.dh == dh) e = &c;
++    else if (old->src && (!c.src || c.used < old->used)) old = &c;
++  }
++  if (!e)
++  {
++    e = old;
++    e->src = NULL;
++    if (!e->bm) e->bm = __LICE_CreateBitmap(0,dw,dh);
++    else LICE__resize(e->bm,dw,dh);
++    if (!e->bm || e->bm->getWidth() != dw || e->bm->getHeight() != dh) return false;
++    LICE_Clear(e->bm,0);
++    LICE_ScaledBlit(e->bm,bm,0,0,dw,dh,sx,sy,sw,sh,1.0f,LICE_BLIT_MODE_COPY|LICE_BLIT_FILTER_BILINEAR);
++    e->src = bm;
++    e->sx = sx; e->sy = sy; e->sw = sw; e->sh = sh;
++    e->dw = dw; e->dh = dh;
++  }
++  e->used = ++m_scalecache_tick;
++  LICE_ScaledBlit(dest,e->bm,dx,dy,dw,dh,0.0f,0.0f,(float)dw,(float)dh,alpha,mode & ~LICE_BLIT_FILTER_MASK);
++  return true;
++}
++
+ void eel_lice_state::gfx_blitext(EEL_F img, EEL_F *coords, EEL_F angle)
+ {
+   LICE_IBitmap *dest = GetImageForIndex(*m_gfx_dest,"gfx_blitext");

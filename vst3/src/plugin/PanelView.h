@@ -40,7 +40,8 @@ public:
 
 private:
     void run() override;
-    void handleAsyncUpdate() override { repaint(); }
+    void handleAsyncUpdate() override;
+    void poke();                       // something was done to the panel: draw now, and at the full rate
     void mouse(const juce::MouseEvent &e);
     void updateSize();
     bool overLogo(juce::Point<float> at) const;
@@ -70,5 +71,7 @@ private:
     std::vector<uint32_t> m_front;
     int m_frontW = 0, m_frontH = 0;
     bool m_frontNew = false;
+    int m_dirtyX0 = 0, m_dirtyY0 = 0, m_dirtyX1 = 0, m_dirtyY1 = 0;    // what changed since the last paint, in pixels
+    std::atomic<uint32_t> m_inputSeq{0};
     juce::Image m_image;
 };
