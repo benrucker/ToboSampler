@@ -370,7 +370,6 @@ bool Exporter::start(std::shared_ptr<const Take> take, const ExportSettings &set
         return false;
     ExportLayer one;
     one.take = std::move(take);
-    one.alone = true;
     return start(std::vector<ExportLayer>{one}, settings);
 }
 
@@ -623,7 +622,7 @@ juce::String Exporter::work()
             LayerView v;
             v.key = p.key;
             v.path = p.layer->take->videoPath;
-            v.opacity = p.layer->alone ? 1.0 : p.layer->take->lookAt(tm, 0, p.layer->opacity);
+            v.opacity = p.layer->take->lookAt(tm, 0, p.layer->opacity);
             v.layout = p.layer->layout;
             v.blend = p.layer->blend;
             v.scene.n = p.plan.nslot;

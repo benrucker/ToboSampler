@@ -170,7 +170,7 @@ With several Bebo Samplers in a Live Set, their pictures are layers of one stack
   - Hide picture: the layer is shown only while a note sounds.
 - With VIDEO TRACKS at 2 or more, a hidden layer hides each grid cell by itself: a cell is shown while its note sounds.
 - A video of another shape than the picture is fitted inside it. The area around it is see-through, not black.
-- With THIS ONE chosen, the sampler is shown alone and at full opacity, and the STACK controls are greyed out, except MASTER: this sampler's own MASTER still applies to it. Its layer settings still apply when another sampler shows or exports the stack.
+- With THIS ONE chosen, the sampler is shown alone. Its own OPACITY and MASTER still apply to it, in the preview and in the export. BLEND, SILENT and the order have nothing to act on while it is alone, but they can still be set: they are the layer's settings in the stack, and they apply when ALL SAMPLERS is chosen here or in another sampler.
 - The picture's size and frame rate are those of the lowest layer, unless SIZE and FPS say otherwise.
 
 ### Layout
@@ -186,7 +186,7 @@ The LAYOUT section sets where this sampler's picture is in the frame. It applies
 - ABOUT (with TURN at Flip) says what a flipped picture is mirrored about:
   - Own middle: the picture is mirrored where it is.
   - Frame middle: the picture is mirrored about the middle of the frame, so a picture that was moved to one side changes sides with every flip.
-- GRID: the columns and rows of the grid of a chord (see [Chord video](#chord-video)).
+- GRID: how many notes of a chord get a picture of their own, and the columns and rows of the grid they are shown in (see [Chord video](#chord-video)). At Off, the picture is the newest note's, and the columns and rows are greyed out.
 
 ### Capture
 
@@ -218,7 +218,7 @@ The export holds the pictures of the Bebo Samplers only. To add other pictures, 
 
 ### Chord video
 
-By default, the picture is the video of the newest note. To see every note of a chord, open the options and set VIDEO TRACKS to 2 or more (up to 16). The setting is saved with the Live Set.
+By default, the picture is the video of the newest note. To see every note of a chord, set the first GRID box of the dock's LAYOUT section to 2 tracks or more (up to 16). This is the VIDEO TRACKS setting of the panel's options: either one changes it. The setting is saved with the Live Set.
 
 At 2 or more, the picture is a grid with one cell per video track.
 
@@ -226,7 +226,7 @@ At 2 or more, the picture is a grid with one cell per video track.
 - When all cells are taken, a note that has already been released gives its cell to the new note. If all notes are still held, the new note gets no video.
 - A cell keeps its last frame after its note stops. Cells that have not been used yet are black.
 - With the GRAIN engine and 2 or more video tracks, the cells are the grains instead, and their pictures are blended into one (the dock says LAYERS).
-- GRID, in the dock's LAYOUT section, chooses the columns and rows of the grid. With both at Auto, the grid is as close to square as the video tracks allow (2 x 2 for 3 or 4 tracks, for example). Choose 3 columns and 1 row to put three notes side by side, or 1 column to stack them. If the columns and rows you chose have fewer cells than there are video tracks, rows are added so that no note is left out.
+- The other two GRID boxes choose the columns and rows of the grid. They are greyed out until there are 2 video tracks or more, and while the dock says LAYERS. With both at Auto, the grid is as close to square as the video tracks allow (2 x 2 for 3 or 4 tracks, for example). Choose 3 columns and 1 row to put three notes side by side, or 1 column to stack them. If the columns and rows you chose have fewer cells than there are video tracks, rows are added so that no note is left out.
 - X, Y and SIZE of the LAYOUT section move and size the whole grid.
 - A capture keeps the grid or the layers, and the export shows them as the preview did.
 

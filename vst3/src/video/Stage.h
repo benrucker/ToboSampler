@@ -71,7 +71,8 @@ public:
     void leave(StageMember &m);
 
     // ---- any thread ----
-    // The samplers from the bottom of the stack up. With `only`: that one alone, as if there were no stack.
+    // The samplers from the bottom of the stack up. With `only`: that one alone, with its own layout
+    // and opacities and nothing of the stack's (no blend, no hiding).
     void live(std::vector<LiveLayer> &out, StageMember *only);
     LayerSettings settings(const StageMember &m);
     // (the order is left alone)

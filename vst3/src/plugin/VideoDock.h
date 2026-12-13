@@ -103,6 +103,9 @@ private:
     void setScope(int scope);
     void lookChanged();
     void layoutEdited(bool done);
+    // VIDEO TRACKS is the sampler's own setting (the panel's options hold it too): 0 when there is no sampler.
+    int tracks();
+    void setTracks(int n);
     // NOTE TURN is the sampler's own slider (the panel's options hold it too).
     int turnChoice();
     void setTurnChoice(int choice);
@@ -123,8 +126,9 @@ private:
     juce::TextButton m_reverse{"REVERSE"};
     DragNumber m_posX{"X", -100, 100, 0, "%", true}, m_posY{"Y", -100, 100, 0, "%", true}, m_scale{"SIZE", 10, 400, 100, "%", false};
     juce::TextButton m_resetPlace{"RESET"};
-    juce::ComboBox m_turn, m_pivot, m_cols, m_rows;
+    juce::ComboBox m_turn, m_pivot, m_tracks, m_cols, m_rows;
     int m_turnSlider = -1;
+    double *m_tracksVar = nullptr;
     juce::Slider m_opacity, m_master;
     juce::ComboBox m_blend, m_silent;
     juce::TextButton m_capture{"ARM CAPTURE"};

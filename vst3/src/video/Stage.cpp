@@ -117,9 +117,9 @@ void Stage::live(std::vector<LiveLayer> &out, StageMember *only)
         if (l.video && m.engine && m.engine->isLoaded())
             readLive(*m.engine, l.scene, l.sounding);
         l.layout = m.layer.layout;                  // (where its pictures are is its own, stack or not)
+        l.opacity = m.opacity.load();               // (and so is how much of them is seen)
         l.master = m.master.load();
         if (!plain) {
-            l.opacity = m.opacity.load();
             l.blend = m.layer.blend;
             l.hide = m.layer.silent == 2 || (m.layer.silent == 0 && !bottom);
             if (l.video)

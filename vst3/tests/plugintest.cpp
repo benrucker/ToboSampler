@@ -186,6 +186,20 @@ static void shot(juce::Component *c, const juce::File &to)
     say("  picture: " + to.getFullPathName());
 }
 
+// The box of the window that offers `item`.
+static juce::ComboBox *boxWith(juce::Component *root, const juce::String &item)
+{
+    for (juce::Component *c : root->getChildren()) {
+        if (auto *b = dynamic_cast<juce::ComboBox *>(c))
+            for (int i = 0; i < b->getNumItems(); ++i)
+                if (b->getItemText(i) == item)
+                    return b;
+        if (juce::ComboBox *b = boxWith(c, item))
+            return b;
+    }
+    return nullptr;
+}
+
 #if defined(_WIN32)
 // A click told to the window as Windows would (the real mouse is left alone).
 static void click(juce::Component *c, int x, int y)
@@ -427,6 +441,33 @@ static int testBody(const juce::String &media, const juce::String &second, const
         e.setGmem(75, 1);
         rig.run(0.5, false);
 
+        // ---- the dock's GRID row turns the grid on by itself: it holds the video tracks, and the columns and rows
+        // can be chosen once there is a grid
+        {
+            juce::ComboBox *tracks = nullptr, *cols = nullptr;
+            bool asleep = false, awake = false;
+            onMsg([&] {
+                tracks = boxWith(ed.get(), "2 tracks");
+                cols = boxWith(ed.get(), "Auto cols");
+                asleep = tracks && cols && tracks->getSelectedId() == 1 && !cols->isEnabled();
+                if (tracks)
+                    tracks->setSelectedId(4, juce::sendNotificationSync);
+            });
+            rig.run(0.5, false, {{0.0, 0x90, 60, 100}, {0.1, 0x90, 64, 100}, {0.2, 0x90, 67, 100}});
+            onMsg([&] { awake = cols && cols->isEnabled(); });
+            const auto st4 = proc->monitor().status();
+            check(asleep && awake && e.readVar("vid_n") == 4 && st4.n == 4 && st4.mode == 2,
+                  "the dock's GRID box sets the video tracks: " + juce::String(e.readVar("vid_n")) + " tracks, " + juce::String(st4.n) + " pictures, mode " + juce::String(st4.mode));
+            shot(ed.get(), outDir.getChildFile("w4d_tracks.png"));
+            rig.run(0.3, false, {{0.0, 0x80, 60, 0}, {0.0, 0x80, 64, 0}, {0.0, 0x80, 67, 0}});
+            onMsg([&] {
+                if (tracks)
+                    tracks->setSelectedId(1, juce::sendNotificationSync);
+            });
+            rig.run(0.5, false);
+            check(e.readVar("vid_n") == 1 && proc->monitor().status().n == 1, "and Off is one picture again");
+        }
+
         // ---- the layout: a picture half the size at the right, and NOTE TURN's flip about the frame's middle
         {
             int turnSlider = -1;
@@ -647,7 +688,30 @@ static int testBody(const juce::String &media, const juce::String &second, const
             runBoth(rig, rb, 0.6, false);
             check(proc->ui().scope == 1 && proc->monitor().status().samplers == 1,
                   "THIS ONE shows this sampler alone: scope " + juce::String(proc->ui().scope) + ", " + juce::String(proc->monitor().status().samplers) + " shown");
+            {
+                // (alone, its own opacity still counts: the front sampler's is 0.6)
+                std::vector<tobo::LiveLayer> one;
+                stage.live(one, &pb->member());
+                check(one.size() == 1 && std::abs(one[0].opacity - 0.6) < 1e-9 && !one[0].hide && one[0].blend == 0,
+                      "a sampler shown alone keeps its opacity, and nothing of the stack's blend or hiding");
+            }
             shot(ed.get(), outDir.getChildFile("w9_alone.png"));
+            {
+                // (and its place and look in the stack can still be set from here)
+                bool lit = false;
+                onMsg([&] {
+                    juce::ComboBox *blend = boxWith(ed.get(), "Multiply"), *silent = boxWith(ed.get(), "Keep picture");
+                    lit = blend && silent && blend->isEnabled() && silent->isEnabled();
+                });
+                click(ed.get(), dock + VideoDock::kWidth - 12 - 56 + 13, 291);
+                runBoth(rig, rb, 0.4, false);
+                places();
+                const bool up = ia == 1 && ib == 0;
+                click(ed.get(), dock + VideoDock::kWidth - 12 - 26 + 13, 291);
+                runBoth(rig, rb, 0.4, false);
+                places();
+                check(lit && up && ia == 0 && ib == 1 && proc->ui().scope == 1, "shown alone, the stack's controls still work: BLEND and SILENT are lit, and the buttons move the layer");
+            }
             click(ed.get(), dock + 12 + 74 + 50, 21);
             runBoth(rig, rb, 0.6, false);
             check(proc->ui().scope == 0 && proc->monitor().status().samplers == 2, "and ALL SAMPLERS the stack again");

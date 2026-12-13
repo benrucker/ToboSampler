@@ -281,7 +281,7 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
         addAndMakeVisible(b);
         b->setWantsKeyboardFocus(false);
     }
-    for (juce::ComboBox *c : {&m_blend, &m_silent, &m_size, &m_fps, &m_audio, &m_turn, &m_pivot, &m_cols, &m_rows}) {
+    for (juce::ComboBox *c : {&m_blend, &m_silent, &m_size, &m_fps, &m_audio, &m_turn, &m_pivot, &m_tracks, &m_cols, &m_rows}) {
         addAndMakeVisible(c);
         c->setWantsKeyboardFocus(false);
     }
@@ -328,12 +328,17 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
 
     m_turn.addItemList({"Off", "Flip", "Right 90", "Left 90"}, 1);
     m_pivot.addItemList({"Own middle", "Frame middle"}, 1);
-    m_cols.addItem("Auto columns", 1);
+    // (the sampler's VIDEO TRACKS, which its options hold too: at 1 there is one picture and no grid)
+    m_tracks.addItem("Off", 1);
+    for (int i = 2; i <= 16; ++i)
+        m_tracks.addItem(juce::String(i) + " tracks", i);
+    m_cols.addItem("Auto cols", 1);
     m_rows.addItem("Auto rows", 1);
     for (int i = 1; i <= 16; ++i) {
-        m_cols.addItem(juce::String(i) + (i == 1 ? " column" : " columns"), i + 1);
+        m_cols.addItem(juce::String(i) + (i == 1 ? " col" : " cols"), i + 1);
         m_rows.addItem(juce::String(i) + (i == 1 ? " row" : " rows"), i + 1);
     }
+    m_tracksVar = m_proc.engine().isLoaded() ? m_proc.engine().var("vid_n") : nullptr;
     for (const tobo::SliderInfo &s : m_proc.engine().sliders())
         if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
             m_turnSlider = s.index;
@@ -367,6 +372,7 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
         layoutEdited(true);
     };
     m_turn.onChange = [this] { setTurnChoice(m_turn.getSelectedId() - 1); };
+    m_tracks.onChange = [this] { setTracks(m_tracks.getSelectedId()); };
     for (juce::ComboBox *c : {&m_pivot, &m_cols, &m_rows})
         c->onChange = [this] { layoutEdited(true); };
     m_blend.onChange = [this] { lookChanged(); };
@@ -422,8 +428,9 @@ void VideoDock::resized()
     m_resetPlace.setBounds(kPad + 286, kPlaceY, kInner - 286, 22);
     m_turn.setBounds(kPad + kLabel, kPlaceY + 27, 104, 24);
     m_pivot.setBounds(kPad + 222, kPlaceY + 27, kInner - 222, 24);
-    m_cols.setBounds(kPad + kLabel, kPlaceY + 54, 136, 24);
-    m_rows.setBounds(kPad + kLabel + 142, kPlaceY + 54, kInner - kLabel - 142, 24);
+    m_tracks.setBounds(kPad + kLabel, kPlaceY + 54, 86, 24);
+    m_cols.setBounds(kPad + kLabel + 92, kPlaceY + 54, 90, 24);
+    m_rows.setBounds(kPad + kLabel + 188, kPlaceY + 54, kInner - kLabel - 188, 24);
 
     m_capture.setBounds(kPad, kCapY + 26, 132, 26);
 
@@ -569,18 +576,14 @@ void VideoDock::refresh()
         bool keeps = true;
         stage.place(m_proc.member(), index, count, keeps);
         const tobo::LayerSettings ls = stage.settings(m_proc.member());
-        if (!all)
-            m_place = "SHOWN ALONE";
-        else if (count < 2)
+        // (shown alone, a sampler still has its place in the stack and its look there: the others show it so)
+        if (count < 2)
             m_place = "THE ONLY SAMPLER";
         else
             m_place = juce::String(index == count - 1 ? "FRONT   " : index == 0 ? "BACK   " : "") + juce::String(index + 1) + " OF " + juce::String(count);
-        m_reverse.setEnabled(all && count > 1);
-        m_up.setEnabled(all && index < count - 1);
-        m_down.setEnabled(all && index > 0);
-        m_opacity.setEnabled(all);
-        m_blend.setEnabled(all);
-        m_silent.setEnabled(all);
+        m_reverse.setEnabled(count > 1);
+        m_up.setEnabled(index < count - 1);
+        m_down.setEnabled(index > 0);
         // (the host may be moving these two: the sliders and the numbers beside them follow)
         const double shown = m_opacity.getValue() + m_master.getValue() * 1000.0;
         if (!m_opacity.isMouseButtonDown())
@@ -608,6 +611,13 @@ void VideoDock::refresh()
         m_turn.setSelectedId(std::max(0, turn) + 1, juce::dontSendNotification);
         m_pivot.setEnabled(turn == 1);                  // (only a mirrored picture can change sides)
         m_pivot.setSelectedId(ls.layout.pivot + 1, juce::dontSendNotification);
+        // (the grid is there from two video tracks on; the grain video's pictures are layers, not a grid)
+        const int tracks = this->tracks();
+        const bool grid = tracks >= 2 && m_proc.engine().gmem(9380) != 1;
+        m_tracks.setEnabled(tracks >= 1);
+        m_tracks.setSelectedId(std::max(1, tracks), juce::dontSendNotification);
+        m_cols.setEnabled(grid);
+        m_rows.setEnabled(grid);
         m_cols.setSelectedId(ls.layout.cols + 1, juce::dontSendNotification);
         m_rows.setSelectedId(ls.layout.rows + 1, juce::dontSendNotification);
     }
@@ -724,6 +734,20 @@ void VideoDock::layoutEdited(bool done)
     repaint();
 }
 
+int VideoDock::tracks()
+{
+    return m_tracksVar ? juce::jlimit(1, 16, (int)std::lround(*m_tracksVar)) : 0;
+}
+
+void VideoDock::setTracks(int n)
+{
+    if (!m_tracksVar || n < 1 || n == tracks())
+        return;
+    *m_tracksVar = juce::jlimit(1, 16, n);
+    m_proc.stateChanged();
+    refresh();
+}
+
 int VideoDock::turnChoice()
 {
     if (m_turnSlider < 0 || !m_proc.engine().isLoaded())
@@ -821,8 +845,8 @@ void VideoDock::exportLayers(std::vector<tobo::ExportLayer> &out)
     const tobo::LayerSettings ls = tobo::Stage::get().settings(m_proc.member());
     one.take = m_proc.capture().take();
     one.layout = ls.layout;
+    one.opacity = ls.opacity;
     one.master = ls.master;
-    one.alone = true;
     if (one.take)
         out.push_back(std::move(one));
 }
