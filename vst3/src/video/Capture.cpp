@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace tobo {
 
@@ -12,6 +13,51 @@ Take::~Take()
 {
     if (audioFile != juce::File())
         audioFile.deleteFile();
+}
+
+double Take::lookAt(double t, int which, double otherwise) const
+{
+    const int64_t n = (int64_t)(look.size() / 2);
+    which = which ? 1 : 0;
+    if (n < 1 || !(which ? masterMoves : opacityMoves))
+        return otherwise;
+    const double x = t * kRecHz - (double)lookK0;
+    const int64_t i = std::min(n - 1, std::max<int64_t>(0, (int64_t)std::floor(x))), j = std::min(n - 1, i + 1);
+    const double f = std::min(1.0, std::max(0.0, x - (double)i));
+    return (double)look[(size_t)(i * 2 + which)] * (1.0 - f) + (double)look[(size_t)(j * 2 + which)] * f;
+}
+
+// The points nothing was written at take their values from their neighbours: a line between two that are close (the
+// blocks of a pass), else the one before (a gap in it). Says whether each value changed at all.
+static void finishLook(std::vector<float> &v, bool moves[2])
+{
+    constexpr int64_t kNear = (int64_t)(kRecHz * 0.2);
+    const int64_t n = (int64_t)(v.size() / 2);
+    for (int c = 0; c < 2; ++c) {
+        moves[c] = false;
+        int64_t before = -1;
+        float lo = 1.0f, hi = 0.0f;
+        for (int64_t i = 0; i < n; ++i) {
+            const float x = v[(size_t)(i * 2 + c)];
+            if (std::isnan(x))
+                continue;
+            lo = std::min(lo, x);
+            hi = std::max(hi, x);
+            if (before < 0) {
+                for (int64_t k = 0; k < i; ++k)
+                    v[(size_t)(k * 2 + c)] = x;
+            } else {
+                const float a = v[(size_t)(before * 2 + c)];
+                const bool line = i - before <= kNear;
+                for (int64_t k = before + 1; k < i; ++k)
+                    v[(size_t)(k * 2 + c)] = line ? a + (x - a) * (float)(k - before) / (float)(i - before) : a;
+            }
+            before = i;
+        }
+        for (int64_t k = before + 1; k < n; ++k)
+            v[(size_t)(k * 2 + c)] = before >= 0 ? v[(size_t)(before * 2 + c)] : 1.0f;
+        moves[c] = before >= 0 && hi - lo > 0.004f;
+    }
 }
 
 Capture::Capture(Engine &engine)
@@ -54,6 +100,8 @@ void Capture::arm()
             m_out.reset();
         m_haveT0 = false;
         m_fileFrames = 0;
+        m_look.clear();
+        m_lookK0 = 0;
     }
 
     // The pictures: as the render script armed it.
@@ -138,6 +186,10 @@ void Capture::complete()
 
     if (m_engine.gmem(84) < 1 || take->kmax < take->kmin) {
         closeAudio(false);
+        {
+            const juce::ScopedLock lock(m_fileLock);
+            m_look.clear();
+        }
         m_message = "Nothing was captured.";
         return;
     }
@@ -147,6 +199,14 @@ void Capture::complete()
 
     {
         const juce::ScopedLock lock(m_fileLock);
+        // (what was automated: the part of it the pictures cover is all the export asks for, the rest does no harm)
+        bool moves[2] = {false, false};
+        finishLook(m_look, moves);
+        take->look = std::move(m_look);
+        take->lookK0 = m_lookK0;
+        take->opacityMoves = moves[0];
+        take->masterMoves = moves[1];
+        m_look.clear();
         if (m_out) {
             m_out->flush();
             m_out.reset();
@@ -179,7 +239,33 @@ void Capture::closeAudio(bool keep)
 
 // ---------------------------------------------------------------- audio thread
 
-void Capture::audioBlock(const TimeInfo &time, const float *left, const float *right, int n, double sampleRate, bool offline)
+// The automated values of a block, at the point where it began (under the file lock). A loop writes over the pass
+// before it, as the log does.
+void Capture::writeLook(double pos, float opacity, float master)
+{
+    constexpr int64_t kMost = (int64_t)(kRecHz * 3600 * 6);
+    const float none = std::numeric_limits<float>::quiet_NaN();
+    const int64_t k = (int64_t)std::floor(pos * kRecHz + 0.5);
+    if (k < 0)
+        return;
+    if (m_look.empty())
+        m_lookK0 = k;
+    if (k < m_lookK0) {
+        if (m_lookK0 - k + (int64_t)(m_look.size() / 2) > kMost)
+            return;
+        m_look.insert(m_look.begin(), (size_t)(m_lookK0 - k) * 2, none);
+        m_lookK0 = k;
+    }
+    const int64_t i = k - m_lookK0;
+    if (i >= kMost)
+        return;
+    if ((size_t)(i + 1) * 2 > m_look.size())
+        m_look.resize((size_t)(i + 1) * 2, none);
+    m_look[(size_t)i * 2] = std::min(1.0f, std::max(0.0f, opacity));
+    m_look[(size_t)i * 2 + 1] = std::min(1.0f, std::max(0.0f, master));
+}
+
+void Capture::audioBlock(const TimeInfo &time, const float *left, const float *right, int n, double sampleRate, bool offline, double opacity, double master)
 {
     m_playing.store(time.playing, std::memory_order_relaxed);
     m_lastBlock.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
@@ -214,7 +300,7 @@ void Capture::audioBlock(const TimeInfo &time, const float *left, const float *r
 
     m_markerFifo.prepareToWrite(1, s1, n1, s2, n2);
     if (n1 + n2 > 0) {
-        m_markers[(size_t)(n1 > 0 ? s1 : s2)] = Marker{time.timeSeconds, sampleRate, n};
+        m_markers[(size_t)(n1 > 0 ? s1 : s2)] = Marker{time.timeSeconds, sampleRate, n, (float)opacity, (float)master};
         m_markerFifo.finishedWrite(1);
     }
 }
@@ -245,6 +331,7 @@ void Capture::run()
             did = true;
 
             const juce::ScopedLock lock(m_fileLock);
+            writeLook(mk.pos, mk.opacity, mk.master);
             if (!m_out)
                 continue;
             if (!m_haveT0) {

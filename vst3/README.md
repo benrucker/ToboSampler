@@ -24,10 +24,11 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
 ## How it is put together
 
 - `src/engine`: loads and runs the JSFX, passes MIDI, time and parameters to it, and decodes sample files with FFmpeg.
-- `src/plugin`: the processor (one host parameter per JSFX slider), the window, the panel (the JSFX's own `@gfx`
-  drawing and mouse handling) and the VIDEO dock.
-- `src/video`: the monitor (the picture of the notes that sound now), the capture (which frame each note showed, 120
-  times a second, and the sampler's sound) and the export (H.264 + AAC).
+- `src/plugin`: the processor (one host parameter per JSFX slider, and after them the two video opacities), the window,
+  the panel (the JSFX's own `@gfx` drawing and mouse handling) and the VIDEO dock.
+- `src/video`: the monitor (the picture of the notes that sound now), the stage (the samplers of one host as layers of
+  one picture, each with its place, look and layout), the capture (which frame each note showed, 120 times a second,
+  the sampler's sound, and how the host moved the two opacities) and the export (H.264 + AAC).
 - `tools/make_theme.py`: runs during the build. It recolours the original's panel plates from `gfx/`, draws the logo,
   and writes the themed copy of the JSFX's drawing code and texts that the plug-in loads. The sound code is not changed.
 - The bundle holds, beside the plug-in, FFmpeg's DLLs (loaded from the bundle on first use), the JSFX and the themed
@@ -38,7 +39,8 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
 - `tobo_plugintest <media file> <output folder> [fast | hold [seconds]] [second=<media file>]`: opens the plug-in's
   window, loads the file, plays notes, clicks through the panel and the dock, captures takes and exports them, and
   writes pictures of the window and the exported videos to the output folder. It also makes a second sampler, stacks
-  the two and exports them as one video (`second=` gives the second sampler a file of its own). It prints `ALL OK`
+  the two and exports them as one video (`second=` gives the second sampler a file of its own), and checks the
+  layout (position, size, flip, grid) and the automated opacities in the exported pictures. It prints `ALL OK`
   when every check passes. `fast` leaves out the longer exports. `hold` loads the file and then keeps the window open
   (60 seconds if no number is given) to try things by hand.
 - `tobo_headless <ToboSampler.jsfx> <sample file> <out.wav> [more sample files...]`: runs the engine without a window

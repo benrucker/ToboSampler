@@ -370,6 +370,7 @@ bool Exporter::start(std::shared_ptr<const Take> take, const ExportSettings &set
         return false;
     ExportLayer one;
     one.take = std::move(take);
+    one.alone = true;
     return start(std::vector<ExportLayer>{one}, settings);
 }
 
@@ -609,6 +610,12 @@ juce::String Exporter::work()
         if (threadShouldExit())
             return "Cancelled.";
 
+        // (the whole picture's opacity: every sampler has a say in it, one without pictures too)
+        const double tm = T0 + ((double)f + 0.5) / fps;
+        double master = 1;
+        for (const ExportLayer &l : m_layers)
+            master *= l.take->lookAt(tm, 1, l.master);
+
         views.clear();
         for (const Pic &p : pics) {
             if (f < p.plan.fa || f > p.plan.fb)
@@ -616,7 +623,8 @@ juce::String Exporter::work()
             LayerView v;
             v.key = p.key;
             v.path = p.layer->take->videoPath;
-            v.opacity = p.layer->opacity;
+            v.opacity = p.layer->alone ? 1.0 : p.layer->take->lookAt(tm, 0, p.layer->opacity);
+            v.layout = p.layer->layout;
             v.blend = p.layer->blend;
             v.scene.n = p.plan.nslot;
             v.scene.layers = p.plan.layers;
@@ -632,7 +640,7 @@ juce::String Exporter::work()
             }
             views.push_back(std::move(v));
         }
-        stack.render(views, canvas.data(), W, H, W * 4);
+        stack.render(views, canvas.data(), W, H, W * 4, master);
 
         if (av_frame_make_writable(o.vframe) < 0)
             return "Out of memory.";

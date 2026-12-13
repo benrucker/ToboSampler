@@ -1,6 +1,7 @@
 // A capture pass: while it is armed and the transport runs, the sampler writes down where every picture was, 120 times
 // a second (its record log, the one REAPER's render script read), and the sound it made is kept beside it. What comes
-// out is a take: everything the export needs to make the video afterwards.
+// out is a take: everything the export needs to make the video afterwards. What the host automated of the video side
+// (the opacities) is written down with it, block by block.
 #pragma once
 
 #include "engine/Engine.h"
@@ -33,7 +34,16 @@ struct Take {
     double audioT0 = 0;            // song position of its first sample
     int64_t audioFrames = 0;
 
+    // What the host automated, two values a point: this sampler's opacity and the whole picture's (0..1). Pair i
+    // belongs to point lookK0 + i.
+    std::vector<float> look;
+    int64_t lookK0 = 0;
+    bool opacityMoves = false, masterMoves = false;    // it changed during the pass
+
     ~Take();
+    // The value at a song position (which: 0 this sampler's opacity, 1 the whole picture's). One that stood still
+    // through the pass is not the take's to say: `otherwise` it is.
+    double lookAt(double t, int which, double otherwise) const;
     double seconds() const { return (double)kmax / kRecHz - tStart; }
 };
 
@@ -55,18 +65,22 @@ public:
     void dropTake() { m_take.reset(); }
 
     // ---- audio thread ----
-    void audioBlock(const TimeInfo &time, const float *left, const float *right, int numFrames, double sampleRate, bool offline);
+    // (opacity, master: the video opacities as they are for this block)
+    void audioBlock(const TimeInfo &time, const float *left, const float *right, int numFrames, double sampleRate, bool offline, double opacity = 1.0,
+                    double master = 1.0);
 
 private:
     void run() override;
     void beginFinish();
     void complete();
     void closeAudio(bool keep);
+    void writeLook(double pos, float opacity, float master);
 
     struct Marker {
         double pos;
         double rate;
         int frames;
+        float opacity, master;
     };
 
     Engine &m_engine;
@@ -94,6 +108,8 @@ private:
     double m_t0 = 0, m_rate = 0;
     int64_t m_fileFrames = 0;
     std::vector<float> m_chunk;
+    std::vector<float> m_look;                 // (under the file lock) as Take::look, with NaN where nothing was written
+    int64_t m_lookK0 = 0;
 };
 
 } // namespace tobo

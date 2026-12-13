@@ -83,6 +83,29 @@ private:
     int m_decimals = 2;
 };
 
+// ---------------------------------------------------------------- an opacity of the video as a parameter
+
+// The value lives with the stage's member, where the monitor and the capture read it; the host automates it here.
+class LookParam : public juce::AudioProcessorParameterWithID {
+public:
+    LookParam(const juce::String &id, const juce::String &name, std::atomic<double> &value)
+        : juce::AudioProcessorParameterWithID(juce::ParameterID(id, 2), name), m_value(value)
+    {
+    }
+
+    float getValue() const override { return (float)m_value.load(std::memory_order_relaxed); }
+    void setValue(float v) override { m_value.store((double)std::min(1.0f, std::max(0.0f, v)), std::memory_order_relaxed); }
+    float getDefaultValue() const override { return 1.0f; }
+    juce::String getText(float norm, int) const override { return juce::String((int)std::lround(norm * 100.0f)) + "%"; }
+    float getValueForText(const juce::String &text) const override
+    {
+        return std::min(1.0f, std::max(0.0f, text.retainCharacters("0123456789.").getFloatValue() / 100.0f));
+    }
+
+private:
+    std::atomic<double> &m_value;
+};
+
 // ---------------------------------------------------------------- the picture in a window of its own
 
 class MonitorWindow : public juce::DocumentWindow {
@@ -92,7 +115,7 @@ public:
           m_proc(p)
     {
         setUsingNativeTitleBar(true);
-        setContentOwned(new MonitorView(p.monitor()), false);
+        setContentOwned(new MonitorView(p), false);
         setResizable(true, false);
         setResizeLimits(240, 135, 8192, 8192);
         centreWithSize(854, 480);
@@ -132,6 +155,11 @@ ToboProcessor::ToboProcessor()
         addParameter(p);
     }
     m_gestureAt.assign(m_params.size(), 0);
+    // (after the sliders, so that every parameter a project knows keeps its place)
+    m_opacityParam = new LookParam("vopacity", "Video Opacity", m_member.opacity);
+    m_masterParam = new LookParam("vmaster", "Video Master Opacity", m_member.master);
+    addParameter(m_opacityParam);
+    addParameter(m_masterParam);
     tobo::Stage::get().join(m_member);
     startTimerHz(30);
 }
@@ -206,7 +234,8 @@ void ToboProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     for (int c = 2; c < buffer.getNumChannels(); ++c)
         buffer.clear(c, 0, n);
 
-    m_capture.audioBlock(ti, outs[0], outs[1], n, getSampleRate(), isNonRealtime());
+    m_capture.audioBlock(ti, outs[0], outs[1], n, getSampleRate(), isNonRealtime(), m_member.opacity.load(std::memory_order_relaxed),
+                         m_member.master.load(std::memory_order_relaxed));
 }
 
 juce::AudioProcessorEditor *ToboProcessor::createEditor()
@@ -298,8 +327,15 @@ void ToboProcessor::getStateInformation(juce::MemoryBlock &dest)
     t.setProperty("scope", m_ui.scope, nullptr);
     t.setProperty("lorder", ls.order, nullptr);
     t.setProperty("lopacity", ls.opacity, nullptr);
+    t.setProperty("lmaster", ls.master, nullptr);
     t.setProperty("lblend", ls.blend, nullptr);
     t.setProperty("lsilent", ls.silent, nullptr);
+    t.setProperty("lx", ls.layout.x, nullptr);
+    t.setProperty("ly", ls.layout.y, nullptr);
+    t.setProperty("lscale", ls.layout.scale, nullptr);
+    t.setProperty("lpivot", ls.layout.pivot, nullptr);
+    t.setProperty("lcols", ls.layout.cols, nullptr);
+    t.setProperty("lrows", ls.layout.rows, nullptr);
     out.writeString(t.toXmlString());
 }
 
@@ -327,6 +363,15 @@ void ToboProcessor::setStateInformation(const void *data, int size)
         stage.setLook(m_member, juce::jlimit(0.0, 1.0, (double)t.getProperty("lopacity", 1.0)),
                       juce::jlimit(0, (int)tobo::Blend::Count - 1, (int)t.getProperty("lblend", 0)),
                       juce::jlimit(0, 2, (int)t.getProperty("lsilent", 0)));
+        stage.setMaster(m_member, juce::jlimit(0.0, 1.0, (double)t.getProperty("lmaster", 1.0)));
+        tobo::Layout lay;                           // (a project from before there was one: the picture fills the frame)
+        lay.x = (double)t.getProperty("lx", 0.0);
+        lay.y = (double)t.getProperty("ly", 0.0);
+        lay.scale = (double)t.getProperty("lscale", 1.0);
+        lay.pivot = (int)t.getProperty("lpivot", 0);
+        lay.cols = (int)t.getProperty("lcols", 0);
+        lay.rows = (int)t.getProperty("lrows", 0);
+        stage.setLayout(m_member, lay);
         applyMonitorAspect();
     }
 }

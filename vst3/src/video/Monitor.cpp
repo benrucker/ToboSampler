@@ -65,6 +65,7 @@ void Monitor::run()
     std::vector<LayerView> views, last;
     std::vector<uint64_t> keys;
     int lastW = 0, lastH = 0;
+    double lastMaster = 1;
     bool drawn = false, told = false, measured = false;
     int idle = 0;
     std::string path;
@@ -128,7 +129,9 @@ void Monitor::run()
         // The pictures of everyone in view, from the bottom up.
         views.clear();
         keys.clear();
+        double master = 1;
         for (const LiveLayer &l : live) {
+            master *= l.master;
             if (!l.video)
                 continue;
             keys.push_back(l.uid);
@@ -153,6 +156,7 @@ void Monitor::run()
             v.scene = l.shown();
             v.opacity = l.opacity;
             v.blend = l.blend;
+            v.layout = l.layout;
             views.push_back(std::move(v));
         }
         stack.keepOnly(keys);
@@ -184,13 +188,14 @@ void Monitor::run()
         const double k = std::min(cw / sw, ch / sh);
         const int W = std::max(16, (int)std::lround(sw * k)), H = std::max(16, (int)std::lround(sh * k));
 
-        if (!drawn || W != lastW || H != lastH || !(views == last)) {
+        if (!drawn || W != lastW || H != lastH || master != lastMaster || !(views == last)) {
             juce::Image img(juce::Image::ARGB, W, H, false, juce::SoftwareImageType());
             {
                 juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
-                stack.render(views, bd.data, W, H, bd.lineStride);
+                stack.render(views, bd.data, W, H, bd.lineStride, master);
             }
             last = views;
+            lastMaster = master;
             lastW = W;
             lastH = H;
             drawn = true;

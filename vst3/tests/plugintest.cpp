@@ -155,6 +155,25 @@ static double pictureDifference(const juce::File &a, const juce::File &b, double
     return sum / (w * h * 3);
 }
 
+// How bright a part of a video file's picture is at a time: the mean of its colours, 0..255 (below 0: no picture). The
+// part is given in fractions of the frame.
+static double pictureLevel(const juce::File &f, double t, double x0, double y0, double x1, double y1)
+{
+    constexpr int w = 160, h = 90;
+    tobo::VideoSource v;
+    if (!v.open(f.getFullPathName().toStdString(), 1, 8 << 20))
+        return -1;
+    const uint8_t *p = v.frameAt(t, w, h);
+    if (!p)
+        return -1;
+    double sum = 0;
+    int n = 0;
+    for (int y = (int)(y0 * h); y < (int)(y1 * h); ++y)
+        for (int x = (int)(x0 * w); x < (int)(x1 * w); ++x, ++n)
+            sum += p[(y * w + x) * 4] + p[(y * w + x) * 4 + 1] + p[(y * w + x) * 4 + 2];
+    return n > 0 ? sum / (n * 3.0) : -1;
+}
+
 static void shot(juce::Component *c, const juce::File &to)
 {
     onMsg([&] {
@@ -225,7 +244,7 @@ static int testBody(const juce::String &media, const juce::String &second, const
     std::unique_ptr<ToboProcessor> proc;
     onMsg([&] { proc.reset(new ToboProcessor()); });
     check(proc->loadError().isEmpty(), "the sampler starts " + proc->loadError());
-    check(proc->getParameters().size() == 142, "142 parameters: " + juce::String(proc->getParameters().size()));
+    check(proc->getParameters().size() == 144, "144 parameters (the 142 sliders and the two video opacities): " + juce::String(proc->getParameters().size()));
     if (!proc->engine().isLoaded())
         return 1;
 
@@ -351,11 +370,254 @@ static int testBody(const juce::String &media, const juce::String &second, const
                 juce::Thread::sleep(50);
             check(started && proc->exporter().error().isEmpty() && out.getSize() > 10000, "x_three.mp4: " + juce::String(out.getSize()) + " bytes " + proc->exporter().error());
         }
+        tobo::Stage &stage = tobo::Stage::get();
+        const auto exportOne = [&](const char *name, std::shared_ptr<const tobo::Take> t, const tobo::Layout &layout) {
+            tobo::ExportLayer one;
+            one.take = std::move(t);
+            one.layout = layout;
+            tobo::ExportSettings s;
+            const juce::File out = outDir.getChildFile(name);
+            out.deleteFile();
+            s.outPath = out.getFullPathName().toStdString();
+            bool started = false;
+            onMsg([&] { started = proc->exporter().start(std::vector<tobo::ExportLayer>{one}, s); });
+            while (proc->exporter().running())
+                juce::Thread::sleep(50);
+            check(started && proc->exporter().error().isEmpty() && out.getSize() > 10000, juce::String(name) + ": " + juce::String(out.getSize()) + " bytes " + proc->exporter().error());
+            return out;
+        };
+
+        // ---- the grid of a chord: the columns and rows that were asked for
+        {
+            const auto grid = [](int n, int cols, int rows) {
+                tobo::Layout l;
+                l.cols = cols;
+                l.rows = rows;
+                int c = 0, r = 0;
+                l.grid(n, c, r);
+                return c * 100 + r;
+            };
+            check(grid(3, 0, 0) == 202 && grid(3, 3, 0) == 301 && grid(3, 0, 1) == 301 && grid(3, 1, 0) == 103 && grid(5, 0, 2) == 302,
+                  "the grid's columns and rows follow what was chosen");
+            check(grid(3, 2, 1) == 202 && grid(5, 4, 4) == 404 && grid(1, 0, 0) == 101, "it grows downwards rather than leave a picture out, and keeps the cells that were asked for");
+            tobo::Layout wild;
+            wild.x = 9;
+            wild.scale = 0;
+            wild.pivot = 7;
+            wild.cols = 99;
+            wild = wild.limited();
+            check(wild.x == 1 && wild.scale == 0.1 && wild.pivot == 0 && wild.cols == 16, "a layout out of range is brought within it");
+        }
+        tobo::Layout row;
+        row.cols = 3;
+        row.rows = 1;
+        onMsg([&] { stage.setLayout(proc->member(), row); });
+        rig.run(0.5, false, {{0.0, 0x90, 60, 100}, {0.1, 0x90, 64, 100}, {0.2, 0x90, 67, 100}});
+        shot(ed.get(), outDir.getChildFile("w4c_row.png"));
+        rig.run(0.3, false, {{0.0, 0x80, 60, 0}, {0.0, 0x80, 64, 0}, {0.0, 0x80, 67, 0}});
+        if (take3) {
+            // (three pictures side by side are a third as high as the frame: a band across its middle)
+            const juce::File out = exportOne("x_three_row.mp4", take3, row);
+            const double top = pictureLevel(out, 2.0, 0.05, 0.02, 0.95, 0.25), mid = pictureLevel(out, 2.0, 0.05, 0.4, 0.95, 0.6);
+            const double top4 = pictureLevel(outDir.getChildFile("x_three.mp4"), 2.0, 0.05, 0.02, 0.45, 0.25);
+            say("  three in a row: " + juce::String(top, 2) + " above the row, " + juce::String(mid, 2) + " in it; " + juce::String(top4, 2) + " there in the grid of four");
+            check(top >= 0 && top < 6.0 && mid > 20.0 && top4 > 20.0, "three columns and one row put the chord in one row");
+        }
+        onMsg([&] { stage.setLayout(proc->member(), tobo::Layout{}); });
         e.setGmem(75, 1);
         rig.run(0.5, false);
 
+        // ---- the layout: a picture half the size at the right, and NOTE TURN's flip about the frame's middle
+        {
+            int turnSlider = -1;
+            for (const tobo::SliderInfo &s : e.sliders())
+                if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
+                    turnSlider = s.index;
+            check(turnSlider >= 0, "the sampler has its NOTE TURN");
+            // the hand on the monitor: a drag moves the picture, the wheel sizes it, a double click puts it back
+            rig.run(0.5, false, {{0.0, 0x90, 60, 100}});
+            {
+                MonitorView *mv = nullptr;
+                tobo::Layout dragged, wheeled, back;
+                onMsg([&] {
+                    std::function<void(juce::Component *)> find = [&](juce::Component *c) {
+                        if (auto *m = dynamic_cast<MonitorView *>(c))
+                            mv = m;
+                        for (juce::Component *k : c->getChildren())
+                            find(k);
+                    };
+                    find(ed.get());
+                    if (!mv)
+                        return;
+                    const auto ev = [&](float x, float y, bool moved) {
+                        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {x, y}, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                mv, mv, juce::Time::getCurrentTime(), {100.0f, 100.0f}, juce::Time::getCurrentTime(), 1, moved);
+                    };
+                    const float w = (float)mv->getWidth(), h = (float)mv->getHeight();
+                    mv->mouseDown(ev(100.0f, 100.0f, false));
+                    mv->mouseDrag(ev(100.0f + w * 0.25f, 100.0f - h * 0.125f, true));
+                    mv->mouseUp(ev(100.0f + w * 0.25f, 100.0f - h * 0.125f, true));
+                    dragged = stage.settings(proc->member()).layout;
+                    juce::MouseWheelDetails wheel;
+                    wheel.deltaX = 0;
+                    wheel.deltaY = -0.5f;
+                    wheel.isReversed = wheel.isSmooth = wheel.isInertial = false;
+                    mv->mouseWheelMove(ev(100.0f, 100.0f, false), wheel);
+                    wheeled = stage.settings(proc->member()).layout;
+                    mv->mouseDoubleClick(ev(100.0f, 100.0f, false));
+                    back = stage.settings(proc->member()).layout;
+                });
+                check(mv != nullptr, "the dock has its monitor");
+                check(std::abs(dragged.x - 0.25) < 0.02 && std::abs(dragged.y + 0.125) < 0.02 && dragged.scale == 1,
+                      "a drag on the monitor moves the picture: " + juce::String(dragged.x, 3) + ", " + juce::String(dragged.y, 3));
+                check(wheeled.scale > 0.6 && wheeled.scale < 0.9 && wheeled.x == dragged.x, "the wheel makes it smaller: " + juce::String(wheeled.scale, 2));
+                check(back == tobo::Layout{}, "and a double click puts it back");
+            }
+            rig.run(0.3, false, {{0.0, 0x80, 60, 0}});
+
+            tobo::Layout lay;
+            lay.x = 0.25;
+            lay.scale = 0.5;
+            if (turnSlider >= 0)
+                e.setSliderValue(turnSlider, 1);
+            onMsg([&] { stage.setLayout(proc->member(), lay); });
+            rig.run(0.5, false, {{0.0, 0x90, 60, 100}});
+            shot(ed.get(), outDir.getChildFile("w4d_layout.png"));
+            rig.run(0.3, false, {{0.0, 0x80, 60, 0}});
+            onMsg([&] { proc->capture().arm(); });
+            rig.run(0.4, false);
+            rig.head.t = 0.0;
+            rig.run(3.0, true, {{0.25, 0x90, 60, 100}, {1.25, 0x80, 60, 0}, {1.75, 0x90, 62, 100}, {2.75, 0x80, 62, 0}}, !fast);
+            const auto take2 = finishedTake(rig, *proc, said);
+            check(take2 != nullptr, "a take of two notes: " + said);
+            if (take2) {
+                const auto sides = [&](const juce::File &f, double t, double &l, double &r, double &edge) {
+                    l = pictureLevel(f, t, 0.05, 0.3, 0.45, 0.7);
+                    r = pictureLevel(f, t, 0.55, 0.3, 0.95, 0.7);
+                    edge = pictureLevel(f, t, 0.05, 0.02, 0.95, 0.2);
+                };
+                double l1, r1, e1, l2, r2, e2;
+                const juce::File own = exportOne("x_layout_own.mp4", take2, lay);
+                sides(own, 0.8, l1, r1, e1);
+                sides(own, 2.3, l2, r2, e2);
+                say("  half size at the right: left " + juce::String(l1, 2) + ", right " + juce::String(r1, 2) + ", above " + juce::String(e1, 2) + "; the next note: left " +
+                    juce::String(l2, 2) + ", right " + juce::String(r2, 2));
+                check(l1 >= 0 && l1 < 6.0 && r1 > 20.0 && e1 < 6.0, "the picture is moved and made smaller");
+                check(l2 >= 0 && l2 < 6.0 && r2 > 20.0, "a flip about its own middle leaves it where it is");
+                lay.pivot = 1;
+                const juce::File frame = exportOne("x_layout_frame.mp4", take2, lay);
+                sides(frame, 0.8, l1, r1, e1);
+                sides(frame, 2.3, l2, r2, e2);
+                say("  flipped about the frame's middle: left " + juce::String(l1, 2) + ", right " + juce::String(r1, 2) + "; the next note: left " + juce::String(l2, 2) +
+                    ", right " + juce::String(r2, 2));
+                check(std::min(l1, r1) >= 0 && std::min(l1, r1) < 6.0 && std::max(l1, r1) > 20.0 && std::min(l2, r2) < 6.0 && std::max(l2, r2) > 20.0 && (l1 > r1) != (l2 > r2),
+                      "a flip about the frame's middle takes it to the other side with every note");
+            }
+            if (turnSlider >= 0)
+                e.setSliderValue(turnSlider, 0);
+            onMsg([&] { stage.setLayout(proc->member(), tobo::Layout{}); });
+            rig.run(0.5, false);
+        }
+
+        // ---- the opacities as the host automates them: this sampler's and the whole picture's
+        {
+            juce::AudioProcessorParameter *op = proc->opacityParam(), *ma = proc->masterParam();
+            check(op && ma && op->getValue() == 1.0f && ma->getValue() == 1.0f, "the two opacities are parameters, and full to begin with");
+            const auto set = [&](float o, float m) {
+                onMsg([&] {
+                    op->setValueNotifyingHost(o);
+                    ma->setValueNotifyingHost(m);
+                });
+            };
+            set(0.5f, 0.25f);
+            tobo::LayerSettings ls = stage.settings(proc->member());
+            check(std::abs(ls.opacity - 0.5) < 1e-6 && std::abs(ls.master - 0.25) < 1e-6, "the stage has what the host set: " + juce::String(ls.opacity) + ", " + juce::String(ls.master));
+            onMsg([&] { stage.setLook(proc->member(), 0.8, 0, 0); });
+            check(std::abs(op->getValue() - 0.8f) < 1e-6f, "and the host what the stage set");
+            {
+                // (a take as a capture leaves it: the opacity went down a line, the master stood still)
+                tobo::Take t;
+                t.look = {1.0f, 1.0f, 0.5f, 1.0f, 0.0f, 1.0f};
+                t.lookK0 = 120;
+                t.opacityMoves = true;
+                const double hz = tobo::kRecHz;
+                check(std::abs(t.lookAt(120 / hz, 0, 0.3) - 1.0) < 1e-6 && std::abs(t.lookAt(120.5 / hz, 0, 0.3) - 0.75) < 1e-6 && t.lookAt(0.0, 0, 0.3) == 1.0 &&
+                          t.lookAt(99.0, 0, 0.3) == 0.0 && t.lookAt(120 / hz, 1, 0.3) == 0.3,
+                      "a take tells an opacity that moved, and leaves one that stood still to the stage");
+            }
+            set(1.0f, 1.0f);
+            rig.run(0.5, false, {{0.0, 0x90, 60, 100}});
+            set(1.0f, 0.5f);
+            rig.run(0.5, false);
+            shot(ed.get(), outDir.getChildFile("w4e_master.png"));
+#if defined(_WIN32)
+            // the MASTER slider of the dock is the parameter's hand
+            set(1.0f, 1.0f);
+            rig.run(0.3, false);
+            click(ed.get(), ToboEditor::kPanelW + ToboEditor::kRailW + 12 + 222 + 39, 314);
+            rig.run(0.4, false);
+            check(ma->getValue() > 0.3f && ma->getValue() < 0.7f && op->getValue() == 1.0f, "a click in the middle of MASTER halves the whole picture: " + juce::String(ma->getValue(), 2));
+#endif
+            set(1.0f, 1.0f);
+            rig.run(0.3, false, {{0.0, 0x80, 60, 0}});
+
+            // a pass in four parts: all of it, this sampler at half, the whole picture at half, the whole picture gone
+            onMsg([&] { proc->capture().arm(); });
+            rig.run(0.4, false);
+            rig.head.t = 0.0;
+            const std::vector<Ev> song = {{0.1, 0x90, 60, 100}, {3.9, 0x80, 60, 0}};
+            rig.run(1.0, true, song, !fast);
+            set(0.5f, 1.0f);
+            rig.run(1.0, true, song, !fast);
+            set(1.0f, 0.5f);
+            rig.run(1.0, true, song, !fast);
+            set(1.0f, 0.0f);
+            rig.run(1.0, true, song, !fast);
+            const auto moved = finishedTake(rig, *proc, said);
+            set(1.0f, 1.0f);                // (what stands at the export is not what the pass had)
+            check(moved != nullptr && moved->opacityMoves && moved->masterMoves, "a take of a pass with the opacities automated: " + said);
+            if (moved) {
+                std::vector<tobo::ExportLayer> layers;
+                onMsg([&] { stage.exportLayers(layers); });
+                check(layers.size() == 1 && layers[0].take == moved && layers[0].opacity == 1.0 && layers[0].master == 1.0, "the stage hands it to the export");
+                tobo::ExportSettings s;
+                const juce::File out = outDir.getChildFile("x_fade.mp4");
+                out.deleteFile();
+                s.outPath = out.getFullPathName().toStdString();
+                bool started = false;
+                onMsg([&] { started = proc->exporter().start(layers, s); });
+                while (proc->exporter().running())
+                    juce::Thread::sleep(50);
+                check(started && proc->exporter().error().isEmpty() && out.getSize() > 10000, "x_fade.mp4: " + juce::String(out.getSize()) + " bytes " + proc->exporter().error());
+                const double full = pictureLevel(out, 0.6, 0.05, 0.05, 0.95, 0.95), own = pictureLevel(out, 1.6, 0.05, 0.05, 0.95, 0.95),
+                             all = pictureLevel(out, 2.6, 0.05, 0.05, 0.95, 0.95), gone = pictureLevel(out, 3.6, 0.05, 0.05, 0.95, 0.95);
+                say("  the picture through the pass: " + juce::String(full, 2) + " full, " + juce::String(own, 2) + " with its own opacity at half, " + juce::String(all, 2) +
+                    " with the master at half, " + juce::String(gone, 2) + " with the master at nothing");
+                check(full > 20.0 && own > full * 0.4 && own < full * 0.6, "the export follows the sampler's opacity as the host moved it");
+                check(all > full * 0.4 && all < full * 0.6 && gone >= 0 && gone < 3.0, "and the whole picture's, down to black");
+            }
+            if (take3) {
+                // an opacity nobody moved during the pass is the one that stands at the export
+                tobo::ExportLayer dim;
+                dim.take = take3;
+                dim.opacity = 0.5;
+                dim.master = 0.5;
+                tobo::ExportSettings s;
+                const juce::File out = outDir.getChildFile("x_three_dim.mp4");
+                out.deleteFile();
+                s.outPath = out.getFullPathName().toStdString();
+                bool started = false;
+                onMsg([&] { started = proc->exporter().start(std::vector<tobo::ExportLayer>{dim}, s); });
+                while (proc->exporter().running())
+                    juce::Thread::sleep(50);
+                const double lit = pictureLevel(outDir.getChildFile("x_three.mp4"), 2.0, 0.05, 0.05, 0.95, 0.95), dimmed = pictureLevel(out, 2.0, 0.05, 0.05, 0.95, 0.95);
+                say("  the chord at " + juce::String(lit, 2) + ", and at half of a half " + juce::String(dimmed, 2));
+                check(started && lit > 20.0 && dimmed > lit * 0.18 && dimmed < lit * 0.32, "opacities that stood still are exported as they stand");
+            }
+            rig.run(0.3, false);
+        }
+
         // ---- a second sampler in the host: one stack of both, captured and exported together
-        tobo::Stage &stage = tobo::Stage::get();
         std::unique_ptr<ToboProcessor> pb;
         onMsg([&] { pb.reset(new ToboProcessor()); });
         {
@@ -397,7 +659,20 @@ static int testBody(const juce::String &media, const juce::String &second, const
             runBoth(rig, rb, 0.4, false);
             places();
             check(ia == 0 && ib == 1, "and the down button to the back again");
+            click(ed.get(), dock + VideoDock::kWidth - 12 - 56 - 6 - 33, 291);
+            runBoth(rig, rb, 0.4, false);
+            places();
+            check(ia == 1 && ib == 0, "REVERSE turns the stack over");
 #endif
+            onMsg([&] { stage.reverse(); });
+            places();
+            const bool turned = ia == 0 && ib == 1;
+            onMsg([&] { stage.reverse(); });
+            places();
+            check(turned == (ia == 1 && ib == 0) && n == 2, "the stack reversed is the stack the other way up");
+            if (ia != 0)
+                onMsg([&] { stage.reverse(); });
+            places();
             runBoth(rig, rb, 0.5, false, {{0.0, 0x80, 60, 0}}, {{0.0, 0x80, 64, 0}});
 
             // one pass for both
@@ -451,6 +726,16 @@ static int testBody(const juce::String &media, const juce::String &second, const
                 check(during > 5.0, "it is seen while its note sounds");
                 check(after >= 0 && after < 2.0, "and gone again after");
             }
+            tobo::Layout corner;
+            corner.x = -0.25;
+            corner.y = 0.25;
+            corner.scale = 0.5;
+            std::vector<tobo::ExportLayer> placed;
+            onMsg([&] {
+                stage.setLayout(pb->member(), corner);
+                stage.exportLayers(placed);
+            });
+            check(placed.size() == 2 && placed[0].layout == tobo::Layout{} && placed[1].layout == corner, "each layer of the export has its own layout");
         }
         onMsg([&] { pb.reset(); });
         int left = 0;
@@ -568,7 +853,18 @@ static int testBody(const juce::String &media, const juce::String &second, const
 
     // ---- the state, into a second instance
     e.setSliderValue(3, e.sliders()[3].max);
-    onMsg([&] { tobo::Stage::get().setLook(proc->member(), 0.4, 2, 1); });
+    onMsg([&] {
+        tobo::Stage::get().setLook(proc->member(), 0.4, 2, 1);
+        tobo::Stage::get().setMaster(proc->member(), 0.7);
+    });
+    tobo::Layout kept;
+    kept.x = 0.25;
+    kept.y = -0.1;
+    kept.scale = 0.5;
+    kept.pivot = 1;
+    kept.cols = 3;
+    kept.rows = 2;
+    onMsg([&] { tobo::Stage::get().setLayout(proc->member(), kept); });
     proc->ui().scope = 1;
     juce::MemoryBlock state;
     proc->getStateInformation(state);
@@ -588,9 +884,12 @@ static int testBody(const juce::String &media, const juce::String &second, const
                 ++diff;
         check(diff == 0, "and has the same sliders (" + juce::String(diff) + " differ)");
         const tobo::LayerSettings ls = tobo::Stage::get().settings(p2->member());
-        check(std::abs(ls.opacity - 0.4) < 1e-9 && ls.blend == 2 && ls.silent == 1 && p2->ui().scope == 1,
-              "and the same place in the stack: opacity " + juce::String(ls.opacity) + ", blend " + juce::String(ls.blend) + ", silent " + juce::String(ls.silent) +
-                  ", scope " + juce::String(p2->ui().scope));
+        check(std::abs(ls.opacity - 0.4) < 1e-9 && std::abs(ls.master - 0.7) < 1e-9 && ls.blend == 2 && ls.silent == 1 && p2->ui().scope == 1,
+              "and the same place in the stack: opacity " + juce::String(ls.opacity) + ", master " + juce::String(ls.master) + ", blend " + juce::String(ls.blend) +
+                  ", silent " + juce::String(ls.silent) + ", scope " + juce::String(p2->ui().scope));
+        check(std::abs(p2->opacityParam()->getValue() - 0.4f) < 1e-6f && std::abs(p2->masterParam()->getValue() - 0.7f) < 1e-6f, "which its two opacity parameters tell the host");
+        check(ls.layout == kept, "and the same layout: " + juce::String(ls.layout.x) + ", " + juce::String(ls.layout.y) + ", size " + juce::String(ls.layout.scale) + ", pivot " +
+                                     juce::String(ls.layout.pivot) + ", " + juce::String(ls.layout.cols) + " x " + juce::String(ls.layout.rows));
         r2.peak = 0;
         r2.run(0.6, false, {{0.05, 0x90, 60, 100}});
         check(r2.peak > 0.001, "and sounds: peak " + juce::String(r2.peak, 4));

@@ -13,7 +13,7 @@ Live has no video window that a plug-in can drive, so the plug-in has a preview 
 - Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow Live's tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
-- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own, and each new note can flip or turn its video. The samplers of a Live Set are layered into one picture. A capture of a pass exports as an MP4 (H.264 + AAC).
+- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own (in a grid of the columns and rows you choose), and each new note can flip or turn its video. A sampler's picture can be moved and sized in the frame. The samplers of a Live Set are layered into one picture, and the opacity of each layer and of the whole picture can be automated. A capture of a pass exports as an MP4 (H.264 + AAC).
 - A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
@@ -81,7 +81,7 @@ To install by hand, copy the whole `Bebo Sampler.vst3` folder: it holds the plug
 
 The plug-in takes keys only while you type a value (and Esc, to close its options). All other keys go to Live, so Space still starts and stops playback while the plug-in window has the focus.
 
-All 142 parameters can be automated. Live does not list this many parameters on the device by itself: click Configure on the device, then touch a control in the plug-in window to add it.
+All 144 parameters can be automated: the sampler's 142, and the two video opacities (Video Opacity and Video Master Opacity, see [Stack](#stack)). Live does not list this many parameters on the device by itself: click Configure on the device, then touch a control in the plug-in window to add it.
 
 ## Engines
 
@@ -144,7 +144,7 @@ When it is on, the held keys play one at a time.
 
 ## Video
 
-The VIDEO dock on the right of the window does four things: it shows the picture, it sets how this sampler is layered with the other Bebo Samplers of the Live Set, it captures a pass of the song, and it exports that pass as a video file.
+The VIDEO dock on the right of the window does five things: it shows the picture, it sets how this sampler is layered with the other Bebo Samplers of the Live Set, it sets where this sampler's picture is in the frame, it captures a pass of the song, and it exports that pass as a video file.
 
 ### Preview
 
@@ -159,7 +159,10 @@ The VIDEO dock on the right of the window does four things: it shows the picture
 With several Bebo Samplers in a Live Set, their pictures are layers of one stack, one sampler per layer. Any of them can show the whole stack and export it. The STACK section sets this sampler's layer, and is saved with the Live Set.
 
 - The readout says where the layer is, for example "BACK 1 OF 3" or "FRONT 3 OF 3". The up and down buttons move it one step toward the front or the back. A new sampler goes to the front.
+- REVERSE turns the whole stack over: the front layer becomes the back one, and so on for all samplers.
 - OPACITY: how much of the layer is seen, 0 to 100 %. Double-click for 100 %.
+- MASTER: the opacity of the whole picture, all layers together, 0 to 100 %. Below 100 % the picture fades to black. Every sampler has a MASTER, and they multiply, so one of them at 0 % is enough for a black picture. Use one sampler's MASTER for a fade-out at the end of the song.
+- OPACITY and MASTER are parameters of the plug-in (Video Opacity and Video Master Opacity), so Live can automate them. A capture writes down how they moved during the pass, and the export follows that. An opacity that did not move during the pass is exported as its slider stands when you click EXPORT MP4, so it can still be changed after the capture.
 - BLEND: how the layer is mixed with what is behind it: Normal, Screen, Add, Multiply, Lighten, Darken or Difference.
 - SILENT: what the layer shows while none of its notes is sounding.
   - Auto: the lowest layer keeps its last frame, and the layers above it are hidden, so each sampler's video appears with its notes and the one at the back fills the gaps. The box says which applies: "Auto (keep)" or "Auto (hide)".
@@ -167,8 +170,23 @@ With several Bebo Samplers in a Live Set, their pictures are layers of one stack
   - Hide picture: the layer is shown only while a note sounds.
 - With VIDEO TRACKS at 2 or more, a hidden layer hides each grid cell by itself: a cell is shown while its note sounds.
 - A video of another shape than the picture is fitted inside it. The area around it is see-through, not black.
-- With THIS ONE chosen, the sampler is shown alone and at full opacity, and the STACK controls are greyed out. Its layer settings still apply when another sampler shows or exports the stack.
+- With THIS ONE chosen, the sampler is shown alone and at full opacity, and the STACK controls are greyed out, except MASTER: this sampler's own MASTER still applies to it. Its layer settings still apply when another sampler shows or exports the stack.
 - The picture's size and frame rate are those of the lowest layer, unless SIZE and FPS say otherwise.
+
+### Layout
+
+The LAYOUT section sets where this sampler's picture is in the frame. It applies to the preview and the export, with ALL SAMPLERS and with THIS ONE, and is saved with the Live Set.
+
+- X and Y move the picture: how far its middle is from the middle of the frame, in percent of the frame's width and height (X 25 % is a quarter of the frame to the right, Y 25 % a quarter down). Parts outside the frame are cut off.
+- SIZE makes it smaller or larger, 10 to 400 %.
+- Drag a number left or right to change it (hold Shift for small steps), or turn the mouse wheel over it. Double-click puts it back.
+- On the picture itself: drag to move this sampler's picture, turn the mouse wheel to size it, double-click to put it back. Near the middle and near 100 % it snaps.
+- RESET puts X, Y and SIZE back.
+- TURN is the sampler's NOTE TURN (the same setting as in the options, see [NOTE TURN](#note-turn)): Off, Flip, Right 90 or Left 90.
+- ABOUT (with TURN at Flip) says what a flipped picture is mirrored about:
+  - Own middle: the picture is mirrored where it is.
+  - Frame middle: the picture is mirrored about the middle of the frame, so a picture that was moved to one side changes sides with every flip.
+- GRID: the columns and rows of the grid of a chord (see [Chord video](#chord-video)).
 
 ### Capture
 
@@ -208,18 +226,20 @@ At 2 or more, the picture is a grid with one cell per video track.
 - When all cells are taken, a note that has already been released gives its cell to the new note. If all notes are still held, the new note gets no video.
 - A cell keeps its last frame after its note stops. Cells that have not been used yet are black.
 - With the GRAIN engine and 2 or more video tracks, the cells are the grains instead, and their pictures are blended into one (the dock says LAYERS).
+- GRID, in the dock's LAYOUT section, chooses the columns and rows of the grid. With both at Auto, the grid is as close to square as the video tracks allow (2 x 2 for 3 or 4 tracks, for example). Choose 3 columns and 1 row to put three notes side by side, or 1 column to stack them. If the columns and rows you chose have fewer cells than there are video tracks, rows are added so that no note is left out.
+- X, Y and SIZE of the LAYOUT section move and size the whole grid.
 - A capture keeps the grid or the layers, and the export shows them as the preview did.
 
 ### NOTE TURN
 
-In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it 90 degrees (RIGHT, LEFT; cropped to fill the frame). The C command of the step table applies NOTE TURN to each note of the chord it cycles.
+In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it 90 degrees (RIGHT, LEFT; cropped to fill the frame). The C command of the step table applies NOTE TURN to each note of the chord it cycles. The same setting is TURN in the dock's LAYOUT section, where ABOUT chooses whether a flipped picture is mirrored about its own middle or about the middle of the frame (see [Layout](#layout)).
 
 ## What is different from TOBO SAMPLER in REAPER
 
 - No scripts are needed. Open Sample opens a file dialog by itself.
 - The picture is in the plug-in (the VIDEO dock or its window), not in the host's video window, and there are no "TOBO video" tracks.
 - A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the samplers' videos only, not the rest of the project's.
-- Each instance is a layer with its own place, opacity and blend, set in its STACK section. In REAPER, the instances share one video window and the tracks' order decides.
+- Each instance is a layer with its own place, opacity and blend, set in its STACK section, and its own position and size in the frame, set in its LAYOUT section. In REAPER, the instances share one video window and the tracks' order decides.
 - The look: a dark theme with coloured labels, and a logo of its own. A click on the logo opens an About card that credits TOBO SAMPLER and OtoSampler and links to them.
 - Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
 

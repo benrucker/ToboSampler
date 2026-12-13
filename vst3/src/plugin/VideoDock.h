@@ -6,10 +6,11 @@
 #include "Theme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// The live picture, in the dock and in the window of its own.
+// The live picture, in the dock and in the window of its own. This sampler's pictures are laid out in it by hand: a
+// drag moves them in the frame, the wheel makes them larger or smaller, a double click puts them back.
 class MonitorView : public juce::Component, private juce::ChangeListener {
 public:
-    explicit MonitorView(tobo::Monitor &m);
+    explicit MonitorView(ToboProcessor &p);
     ~MonitorView() override;
     void paint(juce::Graphics &g) override;
     void resized() override { refreshClient(); }
@@ -18,9 +19,47 @@ public:
     // Tells the monitor how many pixels this view has (or that it is not shown).
     void refreshClient();
 
+    void mouseDown(const juce::MouseEvent &e) override;
+    void mouseDrag(const juce::MouseEvent &e) override;
+    void mouseUp(const juce::MouseEvent &e) override;
+    void mouseDoubleClick(const juce::MouseEvent &e) override;
+    void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &wheel) override;
+
 private:
     void changeListenerCallback(juce::ChangeBroadcaster *) override { repaint(); }
+    // Where the frame is drawn in this view.
+    juce::Rectangle<float> frameArea();
+    bool canLayOut();
+
+    ToboProcessor &m_proc;
     tobo::Monitor &m_monitor;
+    tobo::Layout m_from;
+    bool m_moving = false, m_moved = false;
+};
+
+// A number to drag: sideways changes it, the wheel too, a double click puts it back.
+class DragNumber : public juce::Component {
+public:
+    DragNumber(const juce::String &label, double low, double high, double rest, const juce::String &unit, bool signedText);
+    double value() const { return m_value; }
+    // (says nothing)
+    void setValue(double v);
+    bool held() const { return m_held; }
+    std::function<void()> onChange;        // as it changes
+    std::function<void()> onDone;          // let go
+
+    void paint(juce::Graphics &g) override;
+    void mouseDown(const juce::MouseEvent &e) override;
+    void mouseDrag(const juce::MouseEvent &e) override;
+    void mouseUp(const juce::MouseEvent &e) override;
+    void mouseDoubleClick(const juce::MouseEvent &e) override;
+    void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &wheel) override;
+
+private:
+    void change(double v, bool done);
+    juce::String m_label, m_unit;
+    double m_low, m_high, m_rest, m_value, m_from = 0;
+    bool m_signed, m_held = false;
 };
 
 // The exported file as something to drag into the host.
@@ -63,6 +102,10 @@ private:
     void refresh();
     void setScope(int scope);
     void lookChanged();
+    void layoutEdited(bool done);
+    // NOTE TURN is the sampler's own slider (the panel's options hold it too).
+    int turnChoice();
+    void setTurnChoice(int choice);
     void captureClicked();
     void exportClicked();
     void audioChoiceChanged();
@@ -77,7 +120,12 @@ private:
     juce::TextButton m_scopeAll{"ALL SAMPLERS"}, m_scopeThis{"THIS ONE"};
     juce::TextButton m_popout{"POP OUT"};
     StepButton m_up{true}, m_down{false};
-    juce::Slider m_opacity;
+    juce::TextButton m_reverse{"REVERSE"};
+    DragNumber m_posX{"X", -100, 100, 0, "%", true}, m_posY{"Y", -100, 100, 0, "%", true}, m_scale{"SIZE", 10, 400, 100, "%", false};
+    juce::TextButton m_resetPlace{"RESET"};
+    juce::ComboBox m_turn, m_pivot, m_cols, m_rows;
+    int m_turnSlider = -1;
+    juce::Slider m_opacity, m_master;
     juce::ComboBox m_blend, m_silent;
     juce::TextButton m_capture{"ARM CAPTURE"};
     juce::ComboBox m_size, m_fps, m_audio;

@@ -1,6 +1,7 @@
-// The plugin as the host sees it: an instrument with the sampler's 142 sliders as its parameters. The sampler itself is
-// the JSFX, running in the engine; this is the glue to the host, plus the video side (monitor, capture, export), which
-// lives here and not in the window so that it goes on while the window is closed.
+// The plugin as the host sees it: an instrument with the sampler's 142 sliders as its parameters, and after them the two
+// opacities of the video side. The sampler itself is the JSFX, running in the engine; this is the glue to the host, plus
+// the video side (monitor, capture, export), which lives here and not in the window so that it goes on while the window
+// is closed.
 #pragma once
 
 #include "engine/Engine.h"
@@ -69,6 +70,9 @@ public:
     tobo::StageMember &member() { return m_member; }
     UiSettings &ui() { return m_ui; }
     PanelBuffer &panelBuffer() { return m_panel; }
+    // The video opacities as the host's parameters: this sampler's in the stack, and the whole picture's.
+    juce::AudioProcessorParameter *opacityParam() { return m_opacityParam; }
+    juce::AudioProcessorParameter *masterParam() { return m_masterParam; }
     const juce::String &loadError() const { return m_loadError; }
     // The picture in a window of its own.
     void showMonitorWindow(bool show);
@@ -92,6 +96,7 @@ private:
     juce::String m_loadError;
     std::vector<SliderParam *> m_params;
     std::vector<juce::uint32> m_gestureAt;     // 0: no gesture open
+    juce::AudioProcessorParameter *m_opacityParam = nullptr, *m_masterParam = nullptr;
     std::unique_ptr<juce::Component> m_monitorWindow;
     double m_ownTime = 0;
     std::vector<float> m_scratch;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Capture.h"
+#include "Compose.h"
 #include <juce_core/juce_core.h>
 
 #include <atomic>
@@ -15,9 +16,14 @@ namespace tobo {
 
 struct ExportLayer {
     std::shared_ptr<const Take> take;
+    // The opacities as they stand now: this layer's, and its share of the whole picture's (the shares of all layers
+    // multiply). One that the host moved during the capture is exported as it moved, whatever stands here.
     double opacity = 1;
+    double master = 1;
+    bool alone = false;        // exported as if there were no stack: its own opacity is left out
     int blend = 0;             // Blend
     bool hide = false;         // its pictures show only while their note sounds
+    Layout layout;
 };
 
 struct ExportSettings {

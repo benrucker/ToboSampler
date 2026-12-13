@@ -17,9 +17,16 @@ static juce::String modeName(int mode, int n)
     return "ONE PICTURE";
 }
 
+static juce::String gridName(const tobo::Layout &l, int n)
+{
+    int c = 1, r = 1;
+    l.grid(n, c, r);
+    return "GRID " + juce::String(c) + " x " + juce::String(r);
+}
+
 // ---------------------------------------------------------------- the picture
 
-MonitorView::MonitorView(tobo::Monitor &m) : m_monitor(m)
+MonitorView::MonitorView(ToboProcessor &p) : m_proc(p), m_monitor(p.monitor())
 {
     setOpaque(true);
     m_monitor.addChangeListener(this);
@@ -59,6 +66,151 @@ void MonitorView::paint(juce::Graphics &g)
     else if (st.video && st.width <= 0)
         msg = "THIS VIDEO COULD NOT BE OPENED";
     g.drawText(msg, getLocalBounds(), juce::Justification::centred, false);
+}
+
+juce::Rectangle<float> MonitorView::frameArea()
+{
+    const juce::Image img = m_monitor.image();
+    if (!img.isValid() || getWidth() < 8 || getHeight() < 8)
+        return {};
+    return juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(img.getBounds().toFloat(), getLocalBounds().toFloat());
+}
+
+bool MonitorView::canLayOut()
+{
+    const tobo::Monitor::Status st = m_monitor.status();
+    return st.video && st.width > 0 && st.picture;
+}
+
+void MonitorView::mouseDown(const juce::MouseEvent &)
+{
+    m_moving = canLayOut();
+    m_moved = false;
+    m_from = tobo::Stage::get().settings(m_proc.member()).layout;
+}
+
+void MonitorView::mouseDrag(const juce::MouseEvent &e)
+{
+    const juce::Rectangle<float> area = frameArea();
+    if (!m_moving || area.isEmpty() || (!m_moved && e.getDistanceFromDragStart() < 3))
+        return;
+    m_moved = true;
+    tobo::Layout l = tobo::Stage::get().settings(m_proc.member()).layout;
+    l.x = m_from.x + (double)e.getDistanceFromDragStartX() / area.getWidth();
+    l.y = m_from.y + (double)e.getDistanceFromDragStartY() / area.getHeight();
+    // (the middle holds on a little)
+    if (std::abs(l.x) < 0.012)
+        l.x = 0;
+    if (std::abs(l.y) < 0.012)
+        l.y = 0;
+    tobo::Stage::get().setLayout(m_proc.member(), l);
+}
+
+void MonitorView::mouseUp(const juce::MouseEvent &)
+{
+    if (m_moving && m_moved)
+        m_proc.stateChanged();
+    m_moving = false;
+}
+
+void MonitorView::mouseDoubleClick(const juce::MouseEvent &)
+{
+    if (!canLayOut())
+        return;
+    tobo::Layout l = tobo::Stage::get().settings(m_proc.member()).layout;
+    l.x = l.y = 0;
+    l.scale = 1;
+    tobo::Stage::get().setLayout(m_proc.member(), l);
+    m_proc.stateChanged();
+}
+
+void MonitorView::mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &wheel)
+{
+    if (!canLayOut() || wheel.deltaY == 0)
+        return;
+    tobo::Layout l = tobo::Stage::get().settings(m_proc.member()).layout;
+    l.scale = std::round(l.scale * std::exp((wheel.isReversed ? -1.0 : 1.0) * wheel.deltaY * 0.6) * 100.0) / 100.0;
+    if (std::abs(l.scale - 1.0) < 0.03)
+        l.scale = 1;
+    tobo::Stage::get().setLayout(m_proc.member(), l);
+    m_proc.stateChanged();
+}
+
+// ---------------------------------------------------------------- a number to drag
+
+DragNumber::DragNumber(const juce::String &label, double low, double high, double rest, const juce::String &unit, bool signedText)
+    : m_label(label), m_unit(unit), m_low(low), m_high(high), m_rest(rest), m_value(rest), m_signed(signedText)
+{
+    setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+    setWantsKeyboardFocus(false);
+}
+
+void DragNumber::setValue(double v)
+{
+    v = juce::jlimit(m_low, m_high, std::round(v));
+    if (v != m_value) {
+        m_value = v;
+        repaint();
+    }
+}
+
+void DragNumber::change(double v, bool done)
+{
+    const double before = m_value;
+    setValue(v);
+    if (m_value != before && onChange)
+        onChange();
+    if (done && onDone)
+        onDone();
+}
+
+void DragNumber::paint(juce::Graphics &g)
+{
+    const auto r = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(theme::well);
+    g.fillRoundedRectangle(r, 3.0f);
+    g.setColour(m_held ? theme::accent : theme::line);
+    g.drawRoundedRectangle(r, 3.0f, 1.0f);
+    const float a = isEnabled() ? 1.0f : 0.4f;
+    g.setColour(theme::dim.withAlpha(a));
+    g.setFont(theme::font(11.0f, true));
+    g.drawText(m_label, getLocalBounds().reduced(6, 0), juce::Justification::centredLeft, false);
+    g.setColour((m_value == m_rest ? theme::dim.brighter(0.3f) : theme::text).withAlpha(a));
+    g.setFont(theme::font(12.5f));
+    const int v = (int)std::lround(m_value);
+    g.drawText((m_signed && v > 0 ? "+" : "") + juce::String(v) + m_unit, getLocalBounds().reduced(6, 0), juce::Justification::centredRight, false);
+}
+
+void DragNumber::mouseDown(const juce::MouseEvent &)
+{
+    m_from = m_value;
+    m_held = true;
+    repaint();
+}
+
+void DragNumber::mouseDrag(const juce::MouseEvent &e)
+{
+    if (m_held)
+        change(m_from + e.getDistanceFromDragStartX() * (e.mods.isShiftDown() ? 0.25 : 1.0), false);
+}
+
+void DragNumber::mouseUp(const juce::MouseEvent &)
+{
+    m_held = false;
+    repaint();
+    if (onDone)
+        onDone();
+}
+
+void DragNumber::mouseDoubleClick(const juce::MouseEvent &)
+{
+    change(m_rest, true);
+}
+
+void DragNumber::mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &wheel)
+{
+    if (wheel.deltaY != 0)
+        change(m_value + ((wheel.deltaY > 0) != wheel.isReversed ? 1.0 : -1.0), true);
 }
 
 // ---------------------------------------------------------------- the file to drag
@@ -111,37 +263,80 @@ namespace {
 constexpr int kPad = 12;
 constexpr int kInner = VideoDock::kWidth - 2 * kPad;
 constexpr int kMonY = 40, kMonH = 189;
-constexpr int kLayY = 280;
-constexpr int kCapY = 376;
-constexpr int kExpY = 466;
+constexpr int kLayY = 276;         // the stack
+constexpr int kPlaceY = 366;       // the layout
+constexpr int kCapY = 456;
+constexpr int kExpY = 520;
 constexpr int kLabel = 58;
 }
 
-VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p.monitor())
+VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
 {
     setLookAndFeel(&m_look);
     setOpaque(true);
     addAndMakeVisible(m_monitor);
     for (juce::Button *b : {(juce::Button *)&m_popout, (juce::Button *)&m_scopeAll, (juce::Button *)&m_scopeThis, (juce::Button *)&m_up,
-                            (juce::Button *)&m_down, (juce::Button *)&m_capture, (juce::Button *)&m_export, (juce::Button *)&m_show}) {
+                            (juce::Button *)&m_down, (juce::Button *)&m_capture, (juce::Button *)&m_export, (juce::Button *)&m_show,
+                            (juce::Button *)&m_reverse, (juce::Button *)&m_resetPlace}) {
         addAndMakeVisible(b);
         b->setWantsKeyboardFocus(false);
     }
-    for (juce::ComboBox *c : {&m_blend, &m_silent, &m_size, &m_fps, &m_audio}) {
+    for (juce::ComboBox *c : {&m_blend, &m_silent, &m_size, &m_fps, &m_audio, &m_turn, &m_pivot, &m_cols, &m_rows}) {
         addAndMakeVisible(c);
         c->setWantsKeyboardFocus(false);
     }
-    addAndMakeVisible(m_opacity);
+    for (DragNumber *d : {&m_posX, &m_posY, &m_scale}) {
+        addAndMakeVisible(d);
+        d->onChange = [this] { layoutEdited(false); };
+        d->onDone = [this] { layoutEdited(true); };
+    }
     addChildComponent(m_chip);
     m_show.setVisible(false);
 
-    m_opacity.setSliderStyle(juce::Slider::LinearHorizontal);
-    m_opacity.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    m_opacity.setRange(0.0, 100.0, 1.0);
-    m_opacity.setDoubleClickReturnValue(true, 100.0);
-    m_opacity.setWantsKeyboardFocus(false);
+    // The two opacities are the host's parameters (it can automate them): the sliders move those.
+    struct Fader {
+        juce::Slider *slider;
+        juce::AudioProcessorParameter *param;
+    };
+    for (const Fader f : {Fader{&m_opacity, m_proc.opacityParam()}, Fader{&m_master, m_proc.masterParam()}}) {
+        juce::Slider *s = f.slider;
+        juce::AudioProcessorParameter *param = f.param;
+        addAndMakeVisible(s);
+        s->setSliderStyle(juce::Slider::LinearHorizontal);
+        s->setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        s->setRange(0.0, 100.0, 1.0);
+        s->setDoubleClickReturnValue(true, 100.0);
+        s->setWantsKeyboardFocus(false);
+        if (!param)
+            continue;
+        s->onDragStart = [param] { param->beginChangeGesture(); };
+        s->onDragEnd = [param] { param->endChangeGesture(); };
+        s->onValueChange = [this, s, param] {
+            // (a double click tells no drag: a gesture of its own then)
+            const bool held = s->isMouseButtonDown();
+            if (!held)
+                param->beginChangeGesture();
+            param->setValueNotifyingHost((float)(s->getValue() / 100.0));
+            if (!held)
+                param->endChangeGesture();
+            m_proc.stateChanged();
+            repaint();
+        };
+    }
     m_blend.addItemList({"Normal", "Screen", "Add", "Multiply", "Lighten", "Darken", "Difference"}, 1);
     m_silent.addItemList({"Auto", "Keep picture", "Hide picture"}, 1);
+
+    m_turn.addItemList({"Off", "Flip", "Right 90", "Left 90"}, 1);
+    m_pivot.addItemList({"Own middle", "Frame middle"}, 1);
+    m_cols.addItem("Auto columns", 1);
+    m_rows.addItem("Auto rows", 1);
+    for (int i = 1; i <= 16; ++i) {
+        m_cols.addItem(juce::String(i) + (i == 1 ? " column" : " columns"), i + 1);
+        m_rows.addItem(juce::String(i) + (i == 1 ? " row" : " rows"), i + 1);
+    }
+    for (const tobo::SliderInfo &s : m_proc.engine().sliders())
+        if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
+            m_turnSlider = s.index;
 
     m_size.addItemList({"Source size", "1920 x 1080", "1280 x 720", "1080 x 1920 (9:16)", "1080 x 1080 (1:1)"}, 1);
     m_fps.addItemList({"Source fps", "24 fps", "25 fps", "30 fps", "50 fps", "60 fps"}, 1);
@@ -161,7 +356,19 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p.monitor())
         tobo::Stage::get().move(m_proc.member(), -1);
         refresh();
     };
-    m_opacity.onValueChange = [this] { lookChanged(); };
+    m_reverse.onClick = [this] {
+        tobo::Stage::get().reverse();
+        refresh();
+    };
+    m_resetPlace.onClick = [this] {
+        m_posX.setValue(0);
+        m_posY.setValue(0);
+        m_scale.setValue(100);
+        layoutEdited(true);
+    };
+    m_turn.onChange = [this] { setTurnChoice(m_turn.getSelectedId() - 1); };
+    for (juce::ComboBox *c : {&m_pivot, &m_cols, &m_rows})
+        c->onChange = [this] { layoutEdited(true); };
     m_blend.onChange = [this] { lookChanged(); };
     m_silent.onChange = [this] { lookChanged(); };
     m_size.onChange = [this] {
@@ -201,20 +408,31 @@ void VideoDock::resized()
     m_scopeThis.setBounds(kPad + 178, 10, 76, 22);
     m_monitor.setBounds(kPad, kMonY, kInner, kMonH);
 
+    m_reverse.setBounds(kWidth - kPad - 56 - 6 - 66, kLayY, 66, 22);
     m_up.setBounds(kWidth - kPad - 56, kLayY, 26, 22);
     m_down.setBounds(kWidth - kPad - 26, kLayY, 26, 22);
-    m_opacity.setBounds(kPad + kLabel, kLayY + 28, kInner - kLabel - 44, 22);
-    m_blend.setBounds(kPad + kLabel, kLayY + 56, 104, 24);
-    m_silent.setBounds(kPad + 222, kLayY + 56, kInner - 222, 24);
+    m_opacity.setBounds(kPad + kLabel, kLayY + 27, 70, 22);
+    m_master.setBounds(kPad + 222, kLayY + 27, kInner - 222 - 36, 22);
+    m_blend.setBounds(kPad + kLabel, kLayY + 54, 104, 24);
+    m_silent.setBounds(kPad + 222, kLayY + 54, kInner - 222, 24);
 
-    m_capture.setBounds(kPad, kCapY + 28, 132, 28);
+    m_posX.setBounds(kPad + 82, kPlaceY, 56, 22);
+    m_posY.setBounds(kPad + 144, kPlaceY, 56, 22);
+    m_scale.setBounds(kPad + 206, kPlaceY, 74, 22);
+    m_resetPlace.setBounds(kPad + 286, kPlaceY, kInner - 286, 22);
+    m_turn.setBounds(kPad + kLabel, kPlaceY + 27, 104, 24);
+    m_pivot.setBounds(kPad + 222, kPlaceY + 27, kInner - 222, 24);
+    m_cols.setBounds(kPad + kLabel, kPlaceY + 54, 136, 24);
+    m_rows.setBounds(kPad + kLabel + 142, kPlaceY + 54, kInner - kLabel - 142, 24);
 
-    m_size.setBounds(kPad + kLabel, kExpY + 28, 166, 24);
-    m_fps.setBounds(kPad + kLabel + 172, kExpY + 28, kInner - kLabel - 172, 24);
-    m_audio.setBounds(kPad + kLabel, kExpY + 56, kInner - kLabel, 24);
-    m_export.setBounds(kPad, kExpY + 86, kInner, 30);
-    m_show.setBounds(kPad, kExpY + 140, 124, 22);
-    m_chip.setBounds(kPad + 132, kExpY + 140, kInner - 132, 22);
+    m_capture.setBounds(kPad, kCapY + 26, 132, 26);
+
+    m_size.setBounds(kPad + 84, kExpY, 150, 24);
+    m_fps.setBounds(kPad + 240, kExpY, kInner - 240, 24);
+    m_audio.setBounds(kPad + kLabel, kExpY + 27, kInner - kLabel, 24);
+    m_export.setBounds(kPad, kExpY + 55, kInner, 28);
+    m_show.setBounds(kPad, kExpY + 87, 124, 22);
+    m_chip.setBounds(kPad + 132, kExpY + 87, kInner - 132, 22);
     layoutChanged();
 }
 
@@ -230,33 +448,46 @@ void VideoDock::paint(juce::Graphics &g)
 
     g.setColour(theme::text);
     g.setFont(theme::font(13.0f));
-    g.drawText(m_info1, kPad, kMonY + kMonH + 5, kInner, 17, juce::Justification::centredLeft, true);
+    g.drawText(m_info1, kPad, kMonY + kMonH + 4, kInner, 16, juce::Justification::centredLeft, true);
     g.setColour(theme::dim);
     g.setFont(theme::font(12.0f));
-    g.drawText(m_info2, kPad, kMonY + kMonH + 22, kInner, 16, juce::Justification::centredLeft, true);
+    g.drawText(m_info2, kPad, kMonY + kMonH + 20, kInner, 16, juce::Justification::centredLeft, true);
 
     // ---- the stack
     g.setColour(theme::line);
-    g.fillRect(kPad, kLayY - 9, kInner, 1);
+    g.fillRect(kPad, kLayY - 6, kInner, 1);
     theme::tag(g, juce::Rectangle<float>((float)kPad, (float)kLayY, 66.0f, 22.0f), "STACK", theme::cyan);
     g.setColour(theme::text);
     g.setFont(theme::font(13.0f, true));
-    g.drawText(m_place, kPad + 76, kLayY, kInner - 76 - 62, 22, juce::Justification::centredLeft, true);
+    g.drawFittedText(m_place, kPad + 76, kLayY, kInner - 76 - 62 - 72, 22, juce::Justification::centredLeft, 1, 0.8f);
     g.setColour(theme::dim);
     g.setFont(theme::font(11.5f, true));
-    g.drawText("OPACITY", kPad, kLayY + 28, kLabel - 2, 22, juce::Justification::centredLeft, false);
-    g.drawText("BLEND", kPad, kLayY + 56, kLabel - 2, 24, juce::Justification::centredLeft, false);
-    g.drawText("SILENT", kPad + 172, kLayY + 56, 48, 24, juce::Justification::centredLeft, false);
-    g.setColour(m_opacity.isEnabled() ? theme::text : theme::dim);
+    g.drawText("OPACITY", kPad, kLayY + 27, kLabel - 2, 22, juce::Justification::centredLeft, false);
+    g.drawText("MASTER", kPad + 172, kLayY + 27, 48, 22, juce::Justification::centredLeft, false);
+    g.drawText("BLEND", kPad, kLayY + 54, kLabel - 2, 24, juce::Justification::centredLeft, false);
+    g.drawText("SILENT", kPad + 172, kLayY + 54, 48, 24, juce::Justification::centredLeft, false);
     g.setFont(theme::font(12.0f));
-    g.drawText(juce::String((int)std::lround(m_opacity.getValue())) + "%", kWidth - kPad - 40, kLayY + 28, 40, 22, juce::Justification::centredRight, false);
+    g.setColour(m_opacity.isEnabled() ? theme::text : theme::dim);
+    g.drawText(juce::String((int)std::lround(m_opacity.getValue())) + "%", kPad + kLabel + 70, kLayY + 27, 34, 22, juce::Justification::centredRight, false);
+    g.setColour(theme::text);
+    g.drawText(juce::String((int)std::lround(m_master.getValue())) + "%", kWidth - kPad - 36, kLayY + 27, 36, 22, juce::Justification::centredRight, false);
+
+    // ---- the layout
+    g.setColour(theme::line);
+    g.fillRect(kPad, kPlaceY - 6, kInner, 1);
+    theme::tag(g, juce::Rectangle<float>((float)kPad, (float)kPlaceY, 74.0f, 22.0f), "LAYOUT", theme::lilac);
+    g.setColour(theme::dim);
+    g.setFont(theme::font(11.5f, true));
+    g.drawText("TURN", kPad, kPlaceY + 27, kLabel - 2, 24, juce::Justification::centredLeft, false);
+    g.drawText("ABOUT", kPad + 172, kPlaceY + 27, 48, 24, juce::Justification::centredLeft, false);
+    g.drawText("GRID", kPad, kPlaceY + 54, kLabel - 2, 24, juce::Justification::centredLeft, false);
 
     // ---- capture
     g.setColour(theme::line);
-    g.fillRect(kPad, kCapY - 9, kInner, 1);
+    g.fillRect(kPad, kCapY - 6, kInner, 1);
     theme::tag(g, juce::Rectangle<float>((float)kPad, (float)kCapY, 84.0f, 22.0f), "CAPTURE", theme::peach);
     {
-        const juce::Rectangle<int> r(kPad + 142, kCapY + 28, kInner - 142, 28);
+        const juce::Rectangle<int> r(kPad + 94, kCapY, kInner - 94, 22);
         if (m_capLive) {
             const bool on = (m_blink / 5) % 2 == 0;
             g.setColour(theme::red.withAlpha(on ? 1.0f : 0.35f));
@@ -268,19 +499,20 @@ void VideoDock::paint(juce::Graphics &g)
     }
     g.setColour(theme::dim);
     g.setFont(theme::font(11.5f));
-    g.drawFittedText(m_capHint, kPad, kCapY + 60, kInner, 16, juce::Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText(m_capHint, kPad + 140, kCapY + 26, kInner - 140, 26, juce::Justification::centredLeft, 2, 0.8f);
 
     // ---- export
     g.setColour(theme::line);
-    g.fillRect(kPad, kExpY - 9, kInner, 1);
-    theme::tag(g, juce::Rectangle<float>((float)kPad, (float)kExpY, 76.0f, 22.0f), "EXPORT", theme::pink);
+    g.fillRect(kPad, kExpY - 6, kInner, 1);
+    theme::tag(g, juce::Rectangle<float>((float)kPad, (float)kExpY + 1.0f, 76.0f, 22.0f), "EXPORT", theme::pink);
     g.setColour(theme::dim);
     g.setFont(theme::font(11.5f, true));
-    g.drawText("SIZE", kPad, kExpY + 28, kLabel - 2, 24, juce::Justification::centredLeft, false);
-    g.drawText("AUDIO", kPad, kExpY + 56, kLabel - 2, 24, juce::Justification::centredLeft, false);
+    g.drawText("AUDIO", kPad, kExpY + 27, kLabel - 2, 24, juce::Justification::centredLeft, false);
 
-    const juce::Rectangle<int> bar(kPad, kExpY + 120, kInner, 16);
-    if (m_proc.exporter().running()) {
+    // (the saved file takes the place of the words about it)
+    const juce::Rectangle<int> bar(kPad, kExpY + 90, kInner, 16);
+    if (m_chip.isVisible() && !m_proc.exporter().running()) {
+    } else if (m_proc.exporter().running()) {
         g.setColour(theme::well);
         g.fillRoundedRectangle(bar.toFloat(), 3.0f);
         g.setColour(theme::pink);
@@ -321,7 +553,8 @@ void VideoDock::refresh()
         m_info1 = st.file;
         if (videoOk)
             m_info2 = juce::String(st.width) + " x " + juce::String(st.height) + "   " + juce::String(st.fps, 2) + " fps   " +
-                      (st.mode > 0 ? modeName(st.mode, st.n) : juce::String()) + (multi ? "   " + juce::String(sum.samplers) + " SAMPLERS" : juce::String());
+                      (st.mode == 2 ? gridName(stage.settings(m_proc.member()).layout, st.n) : st.mode > 0 ? modeName(st.mode, st.n) : juce::String()) +
+                      (multi ? "   " + juce::String(sum.samplers) + " SAMPLERS" : juce::String());
         else if (st.video)
             m_info2 = "This video could not be opened";
         else
@@ -342,19 +575,41 @@ void VideoDock::refresh()
             m_place = "THE ONLY SAMPLER";
         else
             m_place = juce::String(index == count - 1 ? "FRONT   " : index == 0 ? "BACK   " : "") + juce::String(index + 1) + " OF " + juce::String(count);
+        m_reverse.setEnabled(all && count > 1);
         m_up.setEnabled(all && index < count - 1);
         m_down.setEnabled(all && index > 0);
         m_opacity.setEnabled(all);
         m_blend.setEnabled(all);
         m_silent.setEnabled(all);
+        // (the host may be moving these two: the sliders and the numbers beside them follow)
+        const double shown = m_opacity.getValue() + m_master.getValue() * 1000.0;
         if (!m_opacity.isMouseButtonDown())
             m_opacity.setValue(ls.opacity * 100.0, juce::dontSendNotification);
+        if (!m_master.isMouseButtonDown())
+            m_master.setValue(ls.master * 100.0, juce::dontSendNotification);
+        if (shown != m_opacity.getValue() + m_master.getValue() * 1000.0)
+            repaint(0, kLayY + 27, kWidth, 22);
         m_blend.setSelectedId(ls.blend + 1, juce::dontSendNotification);
         // Left to itself, the lowest sampler with pictures keeps its picture between notes and the ones above it do not.
         const juce::String autoName = keeps ? "Auto (keep)" : "Auto (hide)";
         if (m_silent.getItemText(0) != autoName)
             m_silent.changeItemText(1, autoName);
         m_silent.setSelectedId(ls.silent + 1, juce::dontSendNotification);
+
+        // ---- the layout (this sampler's own, in the stack or alone)
+        if (!m_posX.held() && !m_posY.held() && !m_scale.held()) {
+            m_posX.setValue(ls.layout.x * 100.0);
+            m_posY.setValue(ls.layout.y * 100.0);
+            m_scale.setValue(ls.layout.scale * 100.0);
+        }
+        m_resetPlace.setEnabled(ls.layout.x != 0 || ls.layout.y != 0 || ls.layout.scale != 1);
+        const int turn = turnChoice();
+        m_turn.setEnabled(turn >= 0);
+        m_turn.setSelectedId(std::max(0, turn) + 1, juce::dontSendNotification);
+        m_pivot.setEnabled(turn == 1);                  // (only a mirrored picture can change sides)
+        m_pivot.setSelectedId(ls.layout.pivot + 1, juce::dontSendNotification);
+        m_cols.setSelectedId(ls.layout.cols + 1, juce::dontSendNotification);
+        m_rows.setSelectedId(ls.layout.rows + 1, juce::dontSendNotification);
     }
 
     // ---- capture
@@ -448,9 +703,50 @@ void VideoDock::setScope(int scope)
 
 void VideoDock::lookChanged()
 {
-    tobo::Stage::get().setLook(m_proc.member(), m_opacity.getValue() / 100.0, m_blend.getSelectedId() - 1, m_silent.getSelectedId() - 1);
+    tobo::Stage &stage = tobo::Stage::get();
+    stage.setLook(m_proc.member(), stage.settings(m_proc.member()).opacity, m_blend.getSelectedId() - 1, m_silent.getSelectedId() - 1);
     m_proc.stateChanged();
     repaint();
+}
+
+void VideoDock::layoutEdited(bool done)
+{
+    tobo::Layout l;
+    l.x = m_posX.value() / 100.0;
+    l.y = m_posY.value() / 100.0;
+    l.scale = m_scale.value() / 100.0;
+    l.pivot = std::max(0, m_pivot.getSelectedId() - 1);
+    l.cols = std::max(0, m_cols.getSelectedId() - 1);
+    l.rows = std::max(0, m_rows.getSelectedId() - 1);
+    tobo::Stage::get().setLayout(m_proc.member(), l);
+    if (done)
+        m_proc.stateChanged();
+    repaint();
+}
+
+int VideoDock::turnChoice()
+{
+    if (m_turnSlider < 0 || !m_proc.engine().isLoaded())
+        return -1;
+    return juce::jlimit(0, 3, (int)std::lround(m_proc.engine().sliderValue(m_turnSlider)));
+}
+
+void VideoDock::setTurnChoice(int choice)
+{
+    if (m_turnSlider < 0 || choice < 0 || choice == turnChoice())
+        return;
+    // (through the host's parameter, so that the host knows of it and can undo it)
+    const juce::String id = "s" + juce::String(m_turnSlider + 1);
+    for (juce::AudioProcessorParameter *p : m_proc.getParameters()) {
+        auto *withId = dynamic_cast<juce::AudioProcessorParameterWithID *>(p);
+        if (!withId || withId->paramID != id)
+            continue;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost((float)juce::jlimit(0, 3, choice) / 3.0f);
+        p->endChangeGesture();
+        break;
+    }
+    refresh();
 }
 
 void VideoDock::captureClicked()
@@ -522,7 +818,11 @@ void VideoDock::exportLayers(std::vector<tobo::ExportLayer> &out)
         return;
     }
     tobo::ExportLayer one;
+    const tobo::LayerSettings ls = tobo::Stage::get().settings(m_proc.member());
     one.take = m_proc.capture().take();
+    one.layout = ls.layout;
+    one.master = ls.master;
+    one.alone = true;
     if (one.take)
         out.push_back(std::move(one));
 }

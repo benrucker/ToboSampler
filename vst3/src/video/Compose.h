@@ -25,6 +25,24 @@ struct Scene {
     bool operator!=(const Scene &o) const { return !(*this == o); }
 };
 
+// How a sampler's pictures sit in the frame (saved with the sampler).
+struct Layout {
+    double x = 0, y = 0;   // where their middle is, from the frame's middle: in frame widths to the right, heights down
+    double scale = 1;      // 1: as large as the frame
+    int pivot = 0;         // a mirrored picture turns over: 0 where it is, 1 about the middle line of the whole frame
+    int cols = 0, rows = 0; // the grid of the chord video; 0: as many as the pictures need
+
+    bool operator==(const Layout &o) const
+    {
+        return x == o.x && y == o.y && scale == o.scale && pivot == o.pivot && cols == o.cols && rows == o.rows;
+    }
+    bool operator!=(const Layout &o) const { return !(*this == o); }
+    // Within what the window offers.
+    Layout limited() const;
+    // The columns and rows that `n` pictures are laid out in.
+    void grid(int n, int &c, int &r) const;
+};
+
 class Compositor {
 public:
     Compositor();
@@ -41,11 +59,18 @@ public:
     enum class Ground { Black, Clear, Keep };
 
     // BGRA.
-    void render(const Scene &scene, uint8_t *dst, int w, int h, int stride, Ground ground = Ground::Black);
+    void render(const Scene &scene, uint8_t *dst, int w, int h, int stride, Ground ground = Ground::Black, const Layout &layout = Layout{});
 
 private:
+    // The frame being drawn into.
+    struct Frame {
+        uint8_t *px;
+        int stride, w, h;
+        bool mirrorAboutMiddle;
+    };
     VideoSource *source(int slot, int total);
-    void blit(int slot, int total, const SlotView &v, uint8_t *dst, int stride, int x, int y, int w, int h, double alpha);
+    // Into the area (x, y, w, h) of the frame; what falls outside the frame is left out.
+    void blit(int slot, int total, const SlotView &v, const Frame &f, int x, int y, int w, int h, double alpha);
 
     std::string m_path;
     bool m_ok = false;
@@ -65,10 +90,11 @@ struct LayerView {
     Scene scene;
     double opacity = 1;
     int blend = 0;
+    Layout layout;
 
     bool operator==(const LayerView &o) const
     {
-        return key == o.key && opacity == o.opacity && blend == o.blend && path == o.path && scene == o.scene;
+        return key == o.key && opacity == o.opacity && blend == o.blend && path == o.path && scene == o.scene && layout == o.layout;
     }
 };
 
@@ -80,8 +106,9 @@ public:
     void keepOnly(const std::vector<uint64_t> &keys);
     void clear() { m_comp.clear(); }
 
-    // BGRA, opaque: the layers from the first (the bottom) to the last, on black.
-    void render(const std::vector<LayerView> &layers, uint8_t *dst, int w, int h, int stride);
+    // BGRA, opaque: the layers from the first (the bottom) to the last, on black. `master`: the opacity of all of it
+    // together (below 1 it fades to black).
+    void render(const std::vector<LayerView> &layers, uint8_t *dst, int w, int h, int stride, double master = 1.0);
 
 private:
     std::map<uint64_t, std::unique_ptr<Compositor>> m_comp;

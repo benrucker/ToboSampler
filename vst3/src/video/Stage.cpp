@@ -116,8 +116,10 @@ void Stage::live(std::vector<LiveLayer> &out, StageMember *only)
         l.video = isVideoFile(l.path);
         if (l.video && m.engine && m.engine->isLoaded())
             readLive(*m.engine, l.scene, l.sounding);
+        l.layout = m.layer.layout;                  // (where its pictures are is its own, stack or not)
+        l.master = m.master.load();
         if (!plain) {
-            l.opacity = m.layer.opacity;
+            l.opacity = m.opacity.load();
             l.blend = m.layer.blend;
             l.hide = m.layer.silent == 2 || (m.layer.silent == 0 && !bottom);
             if (l.video)
@@ -136,15 +138,23 @@ void Stage::live(std::vector<LiveLayer> &out, StageMember *only)
 LayerSettings Stage::settings(const StageMember &m)
 {
     const juce::ScopedLock lock(m_lock);
-    return m.layer;
+    LayerSettings s = m.layer;
+    s.opacity = m.opacity.load();
+    s.master = m.master.load();
+    return s;
 }
 
 void Stage::setLook(StageMember &m, double opacity, int blend, int silent)
 {
     const juce::ScopedLock lock(m_lock);
-    m.layer.opacity = std::min(1.0, std::max(0.0, opacity));
+    m.opacity = std::min(1.0, std::max(0.0, opacity));
     m.layer.blend = std::min((int)Blend::Count - 1, std::max(0, blend));
     m.layer.silent = std::min(2, std::max(0, silent));
+}
+
+void Stage::setMaster(StageMember &m, double master)
+{
+    m.master = std::min(1.0, std::max(0.0, master));
 }
 
 void Stage::setOrder(StageMember &m, int order)
@@ -152,6 +162,12 @@ void Stage::setOrder(StageMember &m, int order)
     const juce::ScopedLock lock(m_lock);
     m.layer.order = std::max(0, order);
     sort();
+}
+
+void Stage::setLayout(StageMember &m, const Layout &layout)
+{
+    const juce::ScopedLock lock(m_lock);
+    m.layer.layout = layout.limited();
 }
 
 void Stage::place(StageMember &m, int &index, int &count, bool &keeps)
@@ -184,8 +200,20 @@ void Stage::move(StageMember &m, int delta)
     if (at < 0 || to < 0 || to >= n || to == at)
         return;
     std::swap(m_members[(size_t)at], m_members[(size_t)to]);
-    // Every place is written out again: what was saved may have held gaps or the same place twice.
-    for (int i = 0; i < n; ++i) {
+    writeOrder();
+}
+
+void Stage::reverse()
+{
+    const juce::ScopedLock lock(m_lock);
+    std::reverse(m_members.begin(), m_members.end());
+    writeOrder();
+}
+
+// Every place is written out again: what was saved may have held gaps or the same place twice.
+void Stage::writeOrder()
+{
+    for (int i = 0; i < (int)m_members.size(); ++i) {
         StageMember *o = m_members[(size_t)i];
         if (o->layer.order != i) {
             o->layer.order = i;
@@ -272,8 +300,10 @@ void Stage::exportLayers(std::vector<ExportLayer> &out)
         l.take = m->capture->take();
         if (!l.take)
             continue;
-        l.opacity = m->layer.opacity;
+        l.opacity = m->opacity.load();
+        l.master = m->master.load();
         l.blend = m->layer.blend;
+        l.layout = m->layer.layout;
         l.hide = m->layer.silent == 2 || (m->layer.silent == 0 && !bottom);
         if (isVideoFile(l.take->videoPath))
             bottom = false;
