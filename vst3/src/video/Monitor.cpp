@@ -94,7 +94,12 @@ Shared &shared()
 
 } // namespace
 
-Monitor::Monitor(Engine &engine, StageMember &member) : juce::Thread("TOBO monitor"), m_engine(engine), m_member(member)
+Monitor::Monitor(Engine &engine, StageMember &member) : juce::Thread("TOBO monitor"), m_engine(&engine), m_member(&member)
+{
+    startThread(juce::Thread::Priority::low);
+}
+
+Monitor::Monitor() : juce::Thread("TOBO monitor")
 {
     startThread(juce::Thread::Priority::low);
 }
@@ -123,13 +128,6 @@ void Monitor::removeClient(void *who)
     m_clients.erase(who);
 }
 
-void Monitor::setAspect(int w, int h)
-{
-    const juce::ScopedLock lock(m_lock);
-    m_aspectW = w;
-    m_aspectH = h;
-}
-
 void Monitor::setAll(bool all)
 {
     {
@@ -151,12 +149,26 @@ Monitor::Status Monitor::status()
     return m_status;
 }
 
+bool Monitor::sizeOf(uint64_t uid, int &width, int &height)
+{
+    const juce::ScopedLock lock(m_lock);
+    for (const Sized &s : m_sizes) {
+        if (s.uid == uid && s.width > 0 && s.height > 0) {
+            width = s.width;
+            height = s.height;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Monitor::run()
 {
     Shared &host = shared();
     std::vector<LiveLayer> live;
     std::vector<LayerView> views, last;
     std::vector<uint64_t> keys;
+    std::vector<Sized> sizes;
     int lastW = 0, lastH = 0;
     double lastMaster = 1;
     bool drawn = false, told = false, measured = false;
@@ -172,22 +184,26 @@ void Monitor::run()
                 cw = std::max(cw, c.second.first);
                 ch = std::max(ch, c.second.second);
             }
-            aw = m_aspectW;
-            ah = m_aspectH;
             all = m_all;
         }
+        Stage::get().frame().pixels(aw, ah);
 
-        if (!m_engine.isLoaded()) {
+        if (m_engine && !m_engine->isLoaded()) {
             wait(200);
             continue;
         }
         const bool looking = cw >= 8 && ch >= 8;
 
         // Everyone on the stage (nobody looking: this sampler alone, for the name of its file).
-        Stage::get().live(live, looking && all ? nullptr : &m_member);
+        if (looking && all)
+            Stage::get().live(live, nullptr);
+        else if (m_member)
+            Stage::get().live(live, m_member);
+        else
+            live.clear();
         const LiveLayer *mine = nullptr;
         for (const LiveLayer &l : live)
-            if (l.uid == m_member.uid)
+            if (m_member && l.uid == m_member->uid)
                 mine = &l;
 
         // This sampler's own file.
@@ -235,6 +251,7 @@ void Monitor::run()
         // The pictures of everyone in view, from the bottom up.
         views.clear();
         keys.clear();
+        sizes.clear();
         double master = 1;
         for (const LiveLayer &l : live) {
             master *= l.master;
@@ -244,6 +261,7 @@ void Monitor::run()
             Compositor *c = host.stack.layer(l.uid, l.path);
             if (!c)
                 continue;
+            sizes.push_back({l.uid, c->info().width, c->info().height});
             if (&l == mine && !measured) {
                 measured = true;
                 const VideoInfo vi = c->info();
@@ -267,6 +285,11 @@ void Monitor::run()
         }
         me.keys = keys;
         host.tidy();
+        {
+            const juce::ScopedLock lock(m_lock);
+            if (!(sizes == m_sizes))
+                m_sizes = sizes;
+        }
 
         if (views.empty()) {
             held.unlock();
@@ -288,7 +311,7 @@ void Monitor::run()
             continue;
         }
 
-        // The canvas: the asked shape (else the bottom picture's), as large as the largest looker (no larger than full HD).
+        // The canvas: the shape of the stage's frame (else the bottom picture's), as large as the largest looker (no larger than full HD).
         const VideoInfo vi = host.stack.layer(views[0].key, views[0].path)->info();
         const double sw = aw > 0 && ah > 0 ? aw : vi.width, sh = aw > 0 && ah > 0 ? ah : vi.height;
         for (auto &l : host.lookers) {        // (of every sampler's lookers: the decoders keep pictures of one size)
@@ -301,7 +324,7 @@ void Monitor::run()
         const int W = std::max(16, (int)std::lround(sw * k)), H = std::max(16, (int)std::lround(sh * k));
 
         if (!drawn || W != lastW || H != lastH || master != lastMaster || !(views == last)) {
-            const juce::Image img = host.picture(all ? 0 : m_member.uid, views, master, W, H);
+            const juce::Image img = host.picture(all || !m_member ? 0 : m_member->uid, views, master, W, H);
             last = views;
             lastMaster = master;
             lastW = W;

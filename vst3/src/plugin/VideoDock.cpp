@@ -349,17 +349,10 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
         m_cols.addItem(juce::String(i) + (i == 1 ? " col" : " cols"), i + 1);
         m_rows.addItem(juce::String(i) + (i == 1 ? " row" : " rows"), i + 1);
     }
-    m_tracksVar = m_proc.engine().isLoaded() ? m_proc.engine().var("vid_n") : nullptr;
-    for (const tobo::SliderInfo &s : m_proc.engine().sliders())
-        if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
-            m_turnSlider = s.index;
 
-    m_size.addItemList({"Source size", "1920 x 1080", "1280 x 720", "1080 x 1920 (9:16)", "1080 x 1080 (1:1)"}, 1);
+    m_size.addItemList({"Source size", "1920 x 1080", "1280 x 720", "1080 x 1920 (vertical)", "1080 x 1080 (square)"}, 1);
     m_fps.addItemList({"Source fps", "24 fps", "25 fps", "30 fps", "50 fps", "60 fps"}, 1);
     m_audio.addItemList({"Sampler output", "Audio file...", "None"}, 1);
-    const UiSettings &u = m_proc.ui();
-    m_size.setSelectedId(u.exportSize + 1, juce::dontSendNotification);
-    m_fps.setSelectedId(u.exportFps + 1, juce::dontSendNotification);
     showAudioName();
 
     m_scopeAll.onClick = [this] { setScope(0); };
@@ -382,19 +375,23 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
         m_scale.setValue(100);
         layoutEdited(true);
     };
-    m_turn.onChange = [this] { setTurnChoice(m_turn.getSelectedId() - 1); };
-    m_tracks.onChange = [this] { setTracks(m_tracks.getSelectedId()); };
+    m_turn.onChange = [this] {
+        m_proc.setVideoTurn(m_turn.getSelectedId() - 1);
+        refresh();
+    };
+    m_tracks.onChange = [this] {
+        m_proc.setVideoTracks(m_tracks.getSelectedId());
+        refresh();
+    };
     for (juce::ComboBox *c : {&m_pivot, &m_cols, &m_rows})
         c->onChange = [this] { layoutEdited(true); };
     m_blend.onChange = [this] { lookChanged(); };
     m_silent.onChange = [this] { lookChanged(); };
-    m_size.onChange = [this] {
-        m_proc.ui().exportSize = m_size.getSelectedId() - 1;
-        m_proc.applyMonitorAspect();
-    };
-    m_fps.onChange = [this] { m_proc.ui().exportFps = m_fps.getSelectedId() - 1; };
+    // (the size and the rate are the whole stack's: every sampler's dock shows and sets the same two)
+    m_size.onChange = [this] { frameChanged(); };
+    m_fps.onChange = [this] { frameChanged(); };
     m_audio.onChange = [this] { audioChoiceChanged(); };
-    m_popout.onClick = [this] { m_proc.showMonitorWindow(!m_proc.monitorWindowShown()); };
+    m_popout.onClick = [this] { m_proc.showCompositor(); };
     m_capture.onClick = [this] { captureClicked(); };
     m_export.onClick = [this] { exportClicked(); };
     m_show.onClick = [this] {
@@ -402,7 +399,7 @@ VideoDock::VideoDock(ToboProcessor &p) : m_proc(p), m_monitor(p)
             m_lastOut.revealToUser();
     };
 
-    m_proc.applyMonitorAspect();
+    m_proc.applyScope();
     refresh();
     startTimerHz(10);
 }
@@ -617,14 +614,14 @@ void VideoDock::refresh()
             m_scale.setValue(ls.layout.scale * 100.0);
         }
         m_resetPlace.setEnabled(ls.layout.x != 0 || ls.layout.y != 0 || ls.layout.scale != 1);
-        const int turn = turnChoice();
+        const int turn = m_proc.videoTurn();
         m_turn.setEnabled(turn >= 0);
         m_turn.setSelectedId(std::max(0, turn) + 1, juce::dontSendNotification);
         m_pivot.setEnabled(turn == 1);                  // (only a mirrored picture can change sides)
         m_pivot.setSelectedId(ls.layout.pivot + 1, juce::dontSendNotification);
         // (the grid is there from two video tracks on; the grain video's pictures are layers, not a grid)
-        const int tracks = this->tracks();
-        const bool grid = tracks >= 2 && m_proc.engine().gmem(9380) != 1;
+        const int tracks = m_proc.videoTracks();
+        const bool grid = m_proc.videoGrid();
         m_tracks.setEnabled(tracks >= 1);
         m_tracks.setSelectedId(std::max(1, tracks), juce::dontSendNotification);
         m_cols.setEnabled(grid);
@@ -705,18 +702,32 @@ void VideoDock::refresh()
         m_expStatus = "Capture a take first";
     else if (ready && m_expStatus == "Capture a take first")
         m_expStatus.clear();
+    // (another sampler's dock may have chosen these two)
+    const tobo::Frame frame = stage.frame();
+    if (!m_size.isPopupActive())
+        m_size.setSelectedId(frame.size + 1, juce::dontSendNotification);
+    if (!m_fps.isPopupActive())
+        m_fps.setSelectedId(frame.fps + 1, juce::dontSendNotification);
     for (juce::ComboBox *c : {&m_size, &m_fps, &m_audio})
         c->setEnabled(!running);
 
-    m_popout.setToggleState(m_proc.monitorWindowShown(), juce::dontSendNotification);
+    m_popout.setToggleState(m_proc.compositorShown(), juce::dontSendNotification);
     repaint();
+}
+
+void VideoDock::frameChanged()
+{
+    tobo::Frame f;
+    f.size = m_size.getSelectedId() - 1;
+    f.fps = m_fps.getSelectedId() - 1;
+    tobo::Stage::get().setFrame(f, true);
 }
 
 void VideoDock::setScope(int scope)
 {
     if (m_proc.ui().scope != scope) {
         m_proc.ui().scope = scope;
-        m_proc.applyMonitorAspect();
+        m_proc.applyScope();
         m_proc.stateChanged();
     }
     refresh();
@@ -743,45 +754,6 @@ void VideoDock::layoutEdited(bool done)
     if (done)
         m_proc.stateChanged();
     repaint();
-}
-
-int VideoDock::tracks()
-{
-    return m_tracksVar ? juce::jlimit(1, 16, (int)std::lround(*m_tracksVar)) : 0;
-}
-
-void VideoDock::setTracks(int n)
-{
-    if (!m_tracksVar || n < 1 || n == tracks())
-        return;
-    *m_tracksVar = juce::jlimit(1, 16, n);
-    m_proc.stateChanged();
-    refresh();
-}
-
-int VideoDock::turnChoice()
-{
-    if (m_turnSlider < 0 || !m_proc.engine().isLoaded())
-        return -1;
-    return juce::jlimit(0, 3, (int)std::lround(m_proc.engine().sliderValue(m_turnSlider)));
-}
-
-void VideoDock::setTurnChoice(int choice)
-{
-    if (m_turnSlider < 0 || choice < 0 || choice == turnChoice())
-        return;
-    // (through the host's parameter, so that the host knows of it and can undo it)
-    const juce::String id = "s" + juce::String(m_turnSlider + 1);
-    for (juce::AudioProcessorParameter *p : m_proc.getParameters()) {
-        auto *withId = dynamic_cast<juce::AudioProcessorParameterWithID *>(p);
-        if (!withId || withId->paramID != id)
-            continue;
-        p->beginChangeGesture();
-        p->setValueNotifyingHost((float)juce::jlimit(0, 3, choice) / 3.0f);
-        p->endChangeGesture();
-        break;
-    }
-    refresh();
 }
 
 void VideoDock::captureClicked()
@@ -913,9 +885,9 @@ void VideoDock::startExport(const juce::File &out)
     u.exportFolder = out.getParentDirectory().getFullPathName();
 
     tobo::ExportSettings s;
-    ToboProcessor::exportSizeOf(u.exportSize, s.width, s.height);
-    static const int rates[] = {0, 24, 25, 30, 50, 60};
-    s.fpsNum = rates[juce::jlimit(0, 5, u.exportFps)];
+    const tobo::Frame frame = tobo::Stage::get().frame();
+    frame.pixels(s.width, s.height);
+    s.fpsNum = frame.rate();
     s.fpsDen = 1;
     s.audio = u.exportAudio;
     s.audioPath = u.exportAudioFile.toStdString();

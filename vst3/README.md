@@ -25,7 +25,8 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
 
 - `src/engine`: loads and runs the JSFX, passes MIDI, time and parameters to it, and decodes sample files with FFmpeg.
 - `src/plugin`: the processor (one host parameter per JSFX slider, and after them the two video opacities), the window,
-  the panel (the JSFX's own `@gfx` drawing and mouse handling) and the VIDEO dock.
+  the panel (the JSFX's own `@gfx` drawing and mouse handling), the VIDEO dock, and the compositor (`StageWindow`: one
+  window for every sampler of the host, to pick, move and size their pictures).
 - `src/video`: the monitor (the picture of the notes that sound now), the stage (the samplers of one host as layers of
   one picture, each with its place, look and layout), the capture (which frame each note showed, 120 times a second,
   the sampler's sound, and how the host moved the two opacities) and the export (H.264 + AAC).

@@ -6,8 +6,8 @@
 #include "Theme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// The live picture, in the dock and in the window of its own. This sampler's pictures are laid out in it by hand: a
-// drag moves them in the frame, the wheel makes them larger or smaller, a double click puts them back.
+// The live picture in the dock. This sampler's pictures are laid out in it by hand: a drag moves them in the frame,
+// the wheel makes them larger or smaller, a double click puts them back. (The compositor lays out every sampler's.)
 class MonitorView : public juce::Component, private juce::ChangeListener, private juce::Timer {
 public:
     explicit MonitorView(ToboProcessor &p);
@@ -104,14 +104,9 @@ private:
     void timerCallback() override;
     void refresh();
     void setScope(int scope);
+    void frameChanged();
     void lookChanged();
     void layoutEdited(bool done);
-    // VIDEO TRACKS is the sampler's own setting (the panel's options hold it too): 0 when there is no sampler.
-    int tracks();
-    void setTracks(int n);
-    // NOTE TURN is the sampler's own slider (the panel's options hold it too).
-    int turnChoice();
-    void setTurnChoice(int choice);
     void captureClicked();
     void exportClicked();
     void audioChoiceChanged();
@@ -124,14 +119,12 @@ private:
     theme::Look m_look;
     MonitorView m_monitor;
     juce::TextButton m_scopeAll{"ALL SAMPLERS"}, m_scopeThis{"THIS ONE"};
-    juce::TextButton m_popout{"POP OUT"};
+    juce::TextButton m_popout{"POP OUT"};       // (the compositor: one window for all samplers)
     StepButton m_up{true}, m_down{false};
     juce::TextButton m_reverse{"REVERSE"};
     DragNumber m_posX{"X", -100, 100, 0, "%", true}, m_posY{"Y", -100, 100, 0, "%", true}, m_scale{"SIZE", 10, 400, 100, "%", false};
     juce::TextButton m_resetPlace{"RESET"};
     juce::ComboBox m_turn, m_pivot, m_tracks, m_cols, m_rows;
-    int m_turnSlider = -1;
-    double *m_tracksVar = nullptr;
     juce::Slider m_opacity, m_master;
     juce::ComboBox m_blend, m_silent;
     juce::TextButton m_capture{"ARM CAPTURE"};

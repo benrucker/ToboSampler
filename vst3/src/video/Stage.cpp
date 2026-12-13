@@ -8,7 +8,56 @@ namespace tobo {
 
 static std::atomic<uint64_t> s_uid{1};
 
-StageMember::StageMember() : uid(s_uid.fetch_add(1)) {}
+StageMember::StageMember() : uid(s_uid.fetch_add(1))
+{
+    for (std::atomic<float> &w : keptWeight)
+        w.store(0.0f);
+}
+
+// The pictures that notes hold right now (of the grain video: how much of each is seen, too).
+static unsigned readHeld(Engine &e, float *weight)
+{
+    for (int k = 0; k < 16; ++k)
+        weight[k] = 0.0f;
+    const int nvid = (int)std::floor(e.gmem(91) + 0.5);
+    if (nvid < 2)
+        return e.gmem(13) == 1 ? 1u : 0u;
+    const bool layers = e.gmem(9380) == 1;
+    unsigned held = 0;
+    for (int k = 0; k < std::min(16, nvid); ++k) {
+        if (e.gmem(9316 + (uint32_t)k) != 1)
+            continue;
+        held |= 1u << k;
+        if (layers)
+            weight[k] = (float)std::min(1.0, std::max(0.0, e.gmem(9364 + (uint32_t)k)));
+    }
+    return held;
+}
+
+void StageMember::transport(bool playing)
+{
+    if (!playing && !ran)                  // (standing still, as before)
+        return;
+    float weight[16];
+    const unsigned held = engine && engine->isLoaded() ? readHeld(*engine, weight) : 0u;
+    if (!held)
+        for (float &w : weight)
+            w = 0.0f;
+    if (playing) {
+        if (!ran)
+            kept.store(0);
+        heldBefore = held;
+        for (int k = 0; k < 16; ++k)
+            weightBefore[k] = weight[k];
+    } else {
+        // It stops with this block. The host ends the notes in it, or ended them in the one before: what either
+        // began with is what was on the screen.
+        for (int k = 0; k < 16; ++k)
+            keptWeight[k].store(std::max(weight[k], weightBefore[k]));
+        kept.store(held | heldBefore);
+    }
+    ran = playing;
+}
 
 Scene LiveLayer::shown() const
 {
@@ -20,6 +69,23 @@ Scene LiveLayer::shown() const
         if (!((sounding >> k) & 1))
             s.slot[k].head = -1;
     return s;
+}
+
+void Frame::pixels(int &w, int &h) const
+{
+    switch (size) {
+    case 1: w = 1920; h = 1080; break;
+    case 2: w = 1280; h = 720; break;
+    case 3: w = 1080; h = 1920; break;
+    case 4: w = 1080; h = 1080; break;
+    default: w = 0; h = 0; break;
+    }
+}
+
+int Frame::rate() const
+{
+    static const int rates[] = {0, 24, 25, 30, 50, 60};
+    return rates[std::min(5, std::max(0, fps))];
 }
 
 Stage &Stage::get()
@@ -114,8 +180,16 @@ void Stage::live(std::vector<LiveLayer> &out, StageMember *only)
         l.uid = m.uid;
         l.path = m.path;
         l.video = isVideoFile(l.path);
-        if (l.video && m.engine && m.engine->isLoaded())
+        if (l.video && m.engine && m.engine->isLoaded()) {
             readLive(*m.engine, l.scene, l.sounding);
+            // (the song stands still: what its notes held when it stopped is still there)
+            if (const unsigned kept = m.kept.load()) {
+                l.sounding |= kept;
+                for (int k = 0; l.scene.layers && k < 16; ++k)
+                    if ((kept >> k) & 1)
+                        l.scene.slot[k].weight = std::max(l.scene.slot[k].weight, (double)m.keptWeight[k].load());
+            }
+        }
         l.layout = m.layer.layout;                  // (where its pictures are is its own, stack or not)
         l.opacity = m.opacity.load();               // (and so is how much of them is seen)
         l.master = m.master.load();
@@ -188,6 +262,27 @@ void Stage::place(StageMember &m, int &index, int &count, bool &keeps)
     }
 }
 
+Frame Stage::frame()
+{
+    const juce::ScopedLock lock(m_lock);
+    return m_frame;
+}
+
+void Stage::setFrame(const Frame &f, bool tell)
+{
+    const juce::ScopedLock lock(m_lock);
+    Frame to;
+    to.size = std::min(4, std::max(0, f.size));
+    to.fps = std::min(5, std::max(0, f.fps));
+    if (to == m_frame)
+        return;
+    m_frame = to;
+    if (tell)
+        for (StageMember *m : m_members)
+            if (m->changed)
+                m->changed();
+}
+
 void Stage::move(StageMember &m, int delta)
 {
     const juce::ScopedLock lock(m_lock);
@@ -200,6 +295,18 @@ void Stage::move(StageMember &m, int delta)
     if (at < 0 || to < 0 || to >= n || to == at)
         return;
     std::swap(m_members[(size_t)at], m_members[(size_t)to]);
+    writeOrder();
+}
+
+void Stage::moveTo(StageMember &m, int index)
+{
+    const juce::ScopedLock lock(m_lock);
+    const auto at = std::find(m_members.begin(), m_members.end(), &m);
+    if (at == m_members.end())
+        return;
+    m_members.erase(at);
+    index = std::min((int)m_members.size(), std::max(0, index));
+    m_members.insert(m_members.begin() + index, &m);
     writeOrder();
 }
 

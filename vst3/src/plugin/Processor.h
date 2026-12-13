@@ -19,8 +19,6 @@ class SliderParam;
 struct UiSettings {
     double scale = 1.0;            // the panel: 1 is 1152 points wide
     bool dockOpen = true;
-    int exportSize = 0;            // 0 the file's own, 1 1920x1080, 2 1280x720, 3 1080x1920, 4 1080x1080
-    int exportFps = 0;             // 0 the file's own, then 24, 25, 30, 50, 60
     int exportAudio = 0;           // 0 the sampler's sound, 1 a sound file, 2 none
     juce::String exportAudioFile;
     juce::String exportFolder;
@@ -74,14 +72,21 @@ public:
     juce::AudioProcessorParameter *opacityParam() { return m_opacityParam; }
     juce::AudioProcessorParameter *masterParam() { return m_masterParam; }
     const juce::String &loadError() const { return m_loadError; }
-    // The picture in a window of its own.
-    void showMonitorWindow(bool show);
-    bool monitorWindowShown() const { return m_monitorWindow != nullptr; }
-    // The shape of the monitor's picture follows the export size, and what it shows follows the scope.
-    void applyMonitorAspect();
+    // The compositor: the one window of all samplers (it opens with this sampler picked).
+    void showCompositor();
+    bool compositorShown() const;
+    // (message thread) The sampler whose member of the stage that is. Null when it has gone.
+    static ToboProcessor *ofMember(uint64_t uid);
+    // VIDEO TRACKS and NOTE TURN are the sampler's own settings (the panel's options hold them too).
+    int videoTracks();                 // 1..16; 0 when there is no sampler
+    void setVideoTracks(int n);
+    bool videoGrid();                  // (from two tracks on; the grain video's pictures are layers, not a grid)
+    int videoTurn();                   // 0..3; below 0 when there is no such slider
+    void setVideoTurn(int choice);
+    // What the monitor shows follows the scope.
+    void applyScope();
     // Tell the host that something it saves has changed.
     void stateChanged();
-    static void exportSizeOf(int choice, int &w, int &h);
 
 private:
     void timerCallback() override;
@@ -97,7 +102,8 @@ private:
     std::vector<SliderParam *> m_params;
     std::vector<juce::uint32> m_gestureAt;     // 0: no gesture open
     juce::AudioProcessorParameter *m_opacityParam = nullptr, *m_masterParam = nullptr;
-    std::unique_ptr<juce::Component> m_monitorWindow;
+    int m_turnSlider = -1;
+    double *m_tracksVar = nullptr;
     double m_ownTime = 0;
     std::vector<float> m_scratch;
 

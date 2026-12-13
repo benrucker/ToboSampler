@@ -23,6 +23,16 @@ struct LayerSettings {
     Layout layout;             // where its pictures are in the frame
 };
 
+// The frame of the whole picture: one for every sampler, whichever of them shows or exports it (each saves it).
+struct Frame {
+    int size = 0;              // 0 the bottom picture's own, 1 1920x1080, 2 1280x720, 3 1080x1920, 4 1080x1080
+    int fps = 0;               // 0 the bottom picture's own, then 24, 25, 30, 50, 60
+
+    void pixels(int &w, int &h) const;     // (0 x 0: the picture's own)
+    int rate() const;                      // (0: the picture's own)
+    bool operator==(const Frame &o) const { return size == o.size && fps == o.fps; }
+};
+
 // What a sampler hands to the stage. It stays where it is for as long as it is on the stage.
 struct StageMember {
     StageMember();
@@ -35,10 +45,19 @@ struct StageMember {
     // its say in the opacity of the whole picture (every sampler has one; they multiply).
     std::atomic<double> opacity{1.0}, master{1.0};
 
+    // (audio thread) Told at the start of every block whether the song runs. When it stops, the pictures its notes
+    // held just then stay in the stack as they were until it runs again: what was on the screen can be laid out.
+    void transport(bool playing);
+
     const uint64_t uid;
 
 private:
     friend class Stage;
+    std::atomic<unsigned> kept{0};         // bit k: picture k was held when the song stopped
+    std::atomic<float> keptWeight[16];     // (the grain video's: how much of each was seen)
+    bool ran = false;                      // (audio thread) the block before this one was of a running song
+    unsigned heldBefore = 0;               // what was held at its start
+    float weightBefore[16] = {};
     LayerSettings layer;
     uint64_t seq = 0;
     double pathCount = -1;
@@ -82,10 +101,15 @@ public:
     void setLayout(StageMember &m, const Layout &layout);
     // Which place of how many. `keeps`: it is the lowest sampler with pictures, the one that stays when left to itself.
     void place(StageMember &m, int &index, int &count, bool &keeps);
+    Frame frame();
+    // With `tell` (message thread only): every sampler is told, for the host to save it with each of them.
+    void setFrame(const Frame &f, bool tell);
 
     // ---- message thread ----
     // One step up (+1) or down (-1) the stack.
     void move(StageMember &m, int delta);
+    // To that place, 0 the bottom (the ones between move over by one).
+    void moveTo(StageMember &m, int index);
     // The whole stack turned over: the front becomes the back.
     void reverse();
 
@@ -113,6 +137,7 @@ private:
 
     juce::CriticalSection m_lock;
     std::vector<StageMember *> m_members;      // from the bottom up
+    Frame m_frame;
     uint64_t m_seq = 0;
 };
 

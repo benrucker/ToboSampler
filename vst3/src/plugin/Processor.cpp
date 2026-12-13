@@ -1,5 +1,6 @@
 #include "Processor.h"
 #include "Editor.h"
+#include "StageWindow.h"
 #include "VideoDock.h"
 #include "engine/MediaDecode.h"
 
@@ -106,36 +107,20 @@ private:
     std::atomic<double> &m_value;
 };
 
-// ---------------------------------------------------------------- the picture in a window of its own
-
-class MonitorWindow : public juce::DocumentWindow {
-public:
-    explicit MonitorWindow(ToboProcessor &p)
-        : juce::DocumentWindow("Bebo Sampler - Video", juce::Colour(0xff0c0c0e), juce::DocumentWindow::closeButton | juce::DocumentWindow::maximiseButton),
-          m_proc(p)
-    {
-        setUsingNativeTitleBar(true);
-        setContentOwned(new MonitorView(p), false);
-        setResizable(true, false);
-        setResizeLimits(240, 135, 8192, 8192);
-        centreWithSize(854, 480);
-        setAlwaysOnTop(true);
-        setVisible(true);
-    }
-    void closeButtonPressed() override
-    {
-        juce::Component::SafePointer<MonitorWindow> safe(this);
-        juce::MessageManager::callAsync([safe] {
-            if (safe != nullptr)
-                safe->m_proc.showMonitorWindow(false);
-        });
-    }
-
-private:
-    ToboProcessor &m_proc;
-};
-
 // ---------------------------------------------------------------- the processor
+
+// Every sampler of the host: the compositor finds the one a layer belongs to here.
+static juce::CriticalSection s_allLock;
+static std::vector<ToboProcessor *> s_all;
+
+ToboProcessor *ToboProcessor::ofMember(uint64_t uid)
+{
+    const juce::ScopedLock lock(s_allLock);
+    for (ToboProcessor *p : s_all)
+        if (p->m_member.uid == uid)
+            return p;
+    return nullptr;
+}
 
 ToboProcessor::ToboProcessor()
     : juce::AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -160,15 +145,31 @@ ToboProcessor::ToboProcessor()
     m_masterParam = new LookParam("vmaster", "Video Master Opacity", m_member.master);
     addParameter(m_opacityParam);
     addParameter(m_masterParam);
+    m_tracksVar = m_engine.isLoaded() ? m_engine.var("vid_n") : nullptr;
+    for (const tobo::SliderInfo &s : m_engine.sliders())
+        if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
+            m_turnSlider = s.index;
     tobo::Stage::get().join(m_member);
+    {
+        const juce::ScopedLock lock(s_allLock);
+        s_all.push_back(this);
+    }
     startTimerHz(30);
 }
 
 ToboProcessor::~ToboProcessor()
 {
+    bool last = false;
+    {
+        const juce::ScopedLock lock(s_allLock);
+        s_all.erase(std::remove(s_all.begin(), s_all.end(), this), s_all.end());
+        last = s_all.empty();
+    }
     tobo::Stage::get().leave(m_member);
     stopTimer();
-    m_monitorWindow.reset();
+    // (the compositor is everyone's: it goes with the last sampler)
+    if (last)
+        StageWindow::shutDown();
 }
 
 void ToboProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -220,6 +221,8 @@ void ToboProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     } else {
         m_ownTime = ti.timeSeconds;
     }
+
+    m_member.transport(ti.playing);
 
     for (const auto meta : midi) {
         if (meta.numBytes >= 1 && meta.numBytes <= 3)
@@ -292,8 +295,6 @@ static juce::ValueTree uiToTree(const UiSettings &u)
     juce::ValueTree t("ui");
     t.setProperty("scale", u.scale, nullptr);
     t.setProperty("dock", u.dockOpen, nullptr);
-    t.setProperty("xsize", u.exportSize, nullptr);
-    t.setProperty("xfps", u.exportFps, nullptr);
     t.setProperty("xaudio", u.exportAudio, nullptr);
     t.setProperty("xaudiofile", u.exportAudioFile, nullptr);
     t.setProperty("xfolder", u.exportFolder, nullptr);
@@ -304,8 +305,6 @@ static void uiFromTree(const juce::ValueTree &t, UiSettings &u)
 {
     u.scale = juce::jlimit(0.5, 3.0, (double)t.getProperty("scale", 1.0));
     u.dockOpen = (bool)t.getProperty("dock", true);
-    u.exportSize = juce::jlimit(0, 4, (int)t.getProperty("xsize", 0));
-    u.exportFps = juce::jlimit(0, 5, (int)t.getProperty("xfps", 0));
     u.exportAudio = juce::jlimit(0, 2, (int)t.getProperty("xaudio", 0));
     u.exportAudioFile = t.getProperty("xaudiofile", "").toString();
     u.exportFolder = t.getProperty("xfolder", "").toString();
@@ -325,6 +324,10 @@ void ToboProcessor::getStateInformation(juce::MemoryBlock &dest)
     juce::ValueTree t = uiToTree(m_ui);
     const tobo::LayerSettings ls = tobo::Stage::get().settings(m_member);
     t.setProperty("scope", m_ui.scope, nullptr);
+    // (the frame is the stage's, one for all samplers: each saves it, and the last one loaded says what it is)
+    const tobo::Frame frame = tobo::Stage::get().frame();
+    t.setProperty("xsize", frame.size, nullptr);
+    t.setProperty("xfps", frame.fps, nullptr);
     t.setProperty("lorder", ls.order, nullptr);
     t.setProperty("lopacity", ls.opacity, nullptr);
     t.setProperty("lmaster", ls.master, nullptr);
@@ -372,28 +375,20 @@ void ToboProcessor::setStateInformation(const void *data, int size)
         lay.cols = (int)t.getProperty("lcols", 0);
         lay.rows = (int)t.getProperty("lrows", 0);
         stage.setLayout(m_member, lay);
-        applyMonitorAspect();
+        if (t.hasProperty("xsize")) {
+            tobo::Frame frame;
+            frame.size = (int)t.getProperty("xsize", 0);
+            frame.fps = (int)t.getProperty("xfps", 0);
+            stage.setFrame(frame, false);
+        }
+        applyScope();
     }
 }
 
 // ---------------------------------------------------------------- the monitor
 
-void ToboProcessor::exportSizeOf(int choice, int &w, int &h)
+void ToboProcessor::applyScope()
 {
-    switch (choice) {
-    case 1: w = 1920; h = 1080; break;
-    case 2: w = 1280; h = 720; break;
-    case 3: w = 1080; h = 1920; break;
-    case 4: w = 1080; h = 1080; break;
-    default: w = 0; h = 0; break;
-    }
-}
-
-void ToboProcessor::applyMonitorAspect()
-{
-    int w, h;
-    exportSizeOf(m_ui.exportSize, w, h);
-    m_monitor.setAspect(w, h);
     m_monitor.setAll(m_ui.scope == 0);
 }
 
@@ -402,12 +397,56 @@ void ToboProcessor::stateChanged()
     updateHostDisplay(juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged(true));
 }
 
-void ToboProcessor::showMonitorWindow(bool show)
+void ToboProcessor::showCompositor()
 {
-    if (show && !m_monitorWindow)
-        m_monitorWindow.reset(new MonitorWindow(*this));
-    else if (!show)
-        m_monitorWindow.reset();
+    StageWindow::show(m_member.uid, m_ui);
+}
+
+bool ToboProcessor::compositorShown() const
+{
+    return StageWindow::shown();
+}
+
+// ---------------------------------------------------------------- the sampler's own video settings
+
+int ToboProcessor::videoTracks()
+{
+    return m_tracksVar ? juce::jlimit(1, 16, (int)std::lround(*m_tracksVar)) : 0;
+}
+
+void ToboProcessor::setVideoTracks(int n)
+{
+    if (!m_tracksVar || n < 1 || n == videoTracks())
+        return;
+    *m_tracksVar = juce::jlimit(1, 16, n);
+    stateChanged();
+}
+
+bool ToboProcessor::videoGrid()
+{
+    return videoTracks() >= 2 && m_engine.gmem(9380) != 1;
+}
+
+int ToboProcessor::videoTurn()
+{
+    if (m_turnSlider < 0 || !m_engine.isLoaded())
+        return -1;
+    return juce::jlimit(0, 3, (int)std::lround(m_engine.sliderValue(m_turnSlider)));
+}
+
+void ToboProcessor::setVideoTurn(int choice)
+{
+    if (m_turnSlider < 0 || choice < 0 || choice == videoTurn())
+        return;
+    // (through the host's parameter, so that the host knows of it and can undo it)
+    for (SliderParam *p : m_params) {
+        if (p->sliderIndex() != m_turnSlider)
+            continue;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost((float)juce::jlimit(0, 3, choice) / 3.0f);
+        p->endChangeGesture();
+        break;
+    }
 }
 
 juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter()

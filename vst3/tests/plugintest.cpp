@@ -4,6 +4,7 @@
 #include "plugin/Editor.h"
 #include "plugin/Processor.h"
 #include "plugin/Shown.h"
+#include "plugin/StageWindow.h"
 #include "video/VideoSource.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -683,6 +684,30 @@ static int testBody(const juce::String &media, const juce::String &second, const
             runBoth(rig, rb, 0.8, false, {{0.0, 0x90, 60, 100}}, {{0.0, 0x90, 64, 100}});
             check(proc->monitor().status().samplers == 2, "the monitor shows both: " + juce::String(proc->monitor().status().samplers));
             shot(ed.get(), outDir.getChildFile("w8_stack.png"));
+            {
+                // ---- the size of the picture is the whole stack's: chosen in one sampler's dock, it is every sampler's
+                const juce::Image wide = proc->monitor().image();
+                onMsg([&] {
+                    if (juce::ComboBox *size = boxWith(ed.get(), "Source size"))
+                        size->setSelectedId(5, juce::sendNotificationSync);
+                });
+                runBoth(rig, rb, 0.6, false);
+                const juce::Image square = proc->monitor().image();
+                juce::MemoryBlock other;
+                pb->getStateInformation(other);
+                const std::string saved((const char *)other.getData(), other.getSize());
+                check(stage.frame().size == 4 && wide.isValid() && wide.getWidth() > wide.getHeight() && square.isValid() && square.getWidth() == square.getHeight(),
+                      "SIZE in the dock is the stage's frame, and the picture takes its shape: " + juce::String(wide.getWidth()) + " x " + juce::String(wide.getHeight()) + ", then " +
+                          juce::String(square.getWidth()) + " x " + juce::String(square.getHeight()));
+                check(saved.find("xsize=\"4\"") != std::string::npos, "and the other sampler saves it too");
+                shot(ed.get(), outDir.getChildFile("w8b_square.png"));
+                onMsg([&] {
+                    if (juce::ComboBox *size = boxWith(ed.get(), "Source size"))
+                        size->setSelectedId(1, juce::sendNotificationSync);
+                });
+                runBoth(rig, rb, 0.4, false);
+                check(stage.frame().size == 0 && proc->monitor().image().getWidth() > proc->monitor().image().getHeight(), "Source size is the bottom picture's shape again");
+            }
 #if defined(_WIN32)
             const int dock = ToboEditor::kPanelW + ToboEditor::kRailW;
             click(ed.get(), dock + 12 + 178 + 38, 21);
@@ -738,7 +763,191 @@ static int testBody(const juce::String &media, const juce::String &second, const
             if (ia != 0)
                 onMsg([&] { stage.reverse(); });
             places();
+            {
+                // ---- the compositor: one window for every sampler, to pick, move and size their pictures by hand
+                const uint64_t ua = proc->member().uid, ub = pb->member().uid;
+                std::unique_ptr<StageView> view;
+                onMsg([&] {
+                    view.reset(new StageView());
+                    view->setSize(1180, 640);
+                    view->addToDesktop(0);
+                    view->setTopLeftPosition(60, 60);
+                    view->setVisible(true);
+                });
+                runBoth(rig, rb, 1.0, false);
+                std::vector<StageRow> rows;
+                uint64_t sel = 0;
+                juce::Rectangle<float> area;
+                tobo::Layout lb;
+                const auto look = [&] {
+                    onMsg([&] {
+                        view->refreshRows();
+                        rows = view->rows();
+                        sel = view->selected();
+                        area = view->picture().frameArea();
+                        lb = stage.settings(pb->member()).layout;
+                    });
+                };
+                const auto mouse = [](juce::Component &c, juce::Point<float> at, juce::Point<float> from, bool dragged) {
+                    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 0.0f, 0.0f, 0.0f,
+                                            0.0f, 0.0f, &c, &c, juce::Time::getCurrentTime(), from, juce::Time::getCurrentTime(), 1, dragged);
+                };
+                // (the component is handed what the window would hand it; the real mouse is left alone)
+                const auto drag = [&](juce::Component &c, juce::Point<float> from, juce::Point<float> to) {
+                    onMsg([&] {
+                        c.mouseDown(mouse(c, from, from, false));
+                        if (from != to) {
+                            c.mouseDrag(mouse(c, (from + to) * 0.5f, from, true));
+                            c.mouseDrag(mouse(c, to, from, true));
+                        }
+                        c.mouseUp(mouse(c, to, from, from != to));
+                    });
+                };
+                look();
+                check(rows.size() == 2 && rows[0].uid == ua && rows[1].uid == ub && rows[0].name == juce::File(media).getFileName() &&
+                          rows[1].name == juce::File(second).getFileName() && rows[0].showing && rows[1].showing && !area.isEmpty(),
+                      "the compositor lists both samplers by their files, and both are in the frame: " + juce::String((int)rows.size()));
+                check(sel == ub, "the front one is the picked one to begin with");
+                shot(view.get(), outDir.getChildFile("c1_compositor.png"));
+                if (rows.size() == 2 && !area.isEmpty()) {
+                    // a drag moves the picture under it (the front one)
+                    drag(view->picture(), area.getCentre(), area.getCentre() + juce::Point<float>(0.1f * area.getWidth(), -0.05f * area.getHeight()));
+                    look();
+                    check(sel == ub && std::abs(lb.x - 0.1) < 0.004 && std::abs(lb.y + 0.05) < 0.004 && lb.scale == 1.0,
+                          "a drag on the picture moves the front sampler: " + juce::String(lb.x, 3) + ", " + juce::String(lb.y, 3));
+
+                    // a corner of the picked one sizes it; the corner across stays
+                    const juce::Rectangle<float> was = rows[1].box;
+                    juce::Point<float> grip, corner, across;
+                    onMsg([&] {
+                        const juce::Rectangle<float> b = view->picture().boxInView(rows[1]);
+                        grip = view->picture().handle(rows[1], 2);
+                        corner = b.getBottomRight();
+                        across = b.getTopLeft();
+                    });
+                    drag(view->picture(), grip, grip + (across - corner) * 0.5f);
+                    look();
+                    const juce::Rectangle<float> now = rows[1].box;
+                    check(std::abs(lb.scale - 0.5) < 0.011 && std::abs(now.getX() - was.getX()) < 0.006 && std::abs(now.getY() - was.getY()) < 0.006 &&
+                              std::abs(now.getWidth() - was.getWidth() * 0.5f) < 0.012,
+                          "a drag on its bottom right corner halves it, and the top left corner stays: SIZE " + juce::String(lb.scale, 2) + ", the corner " +
+                              juce::String(now.getX(), 3) + ", " + juce::String(now.getY(), 3) + " (was " + juce::String(was.getX(), 3) + ", " + juce::String(was.getY(), 3) + ")");
+                    runBoth(rig, rb, 0.5, false);
+                    shot(view.get(), outDir.getChildFile("c2_placed.png"));
+
+                    // a click where only the back one is picks that one
+                    const juce::Point<float> low(area.getX() + 0.97f * area.getWidth(), area.getY() + 0.97f * area.getHeight());
+                    drag(view->picture(), low, low);
+                    look();
+                    check(sel == ua, "a click on the back sampler's picture picks it");
+
+                    // the wheel sizes the picked one; a double click puts a picture back
+                    const juce::Point<float> mid = now.getCentre() * juce::Point<float>(area.getWidth(), area.getHeight()) + area.getPosition();
+                    drag(view->picture(), mid, mid);
+                    look();
+                    const bool again = sel == ub;
+                    onMsg([&] {
+                        juce::MouseWheelDetails w;
+                        w.deltaX = 0.0f;
+                        w.deltaY = 0.5f;
+                        w.isReversed = false;
+                        w.isSmooth = false;
+                        w.isInertial = false;
+                        view->picture().mouseWheelMove(mouse(view->picture(), mid, mid, false), w);
+                    });
+                    look();
+                    const double wheeled = lb.scale;
+                    onMsg([&] { view->picture().mouseDoubleClick(mouse(view->picture(), mid, mid, false)); });
+                    look();
+                    check(again && wheeled > 0.6 && wheeled < 0.75 && lb == tobo::Layout{},
+                          "a click on the front one picks it again, the wheel sizes it (" + juce::String(wheeled, 2) + "), a double click puts it back");
+
+                    // the list: the front at the top; a drag gives a sampler another place
+                    const float rowH = (float)StageList::kRowH;
+                    drag(view->list(), {40.0f, rowH * 0.5f}, {40.0f, rowH * 1.5f});
+                    places();
+                    const bool sunk = ia == 1 && ib == 0;
+                    drag(view->list(), {40.0f, rowH * 1.5f}, {40.0f, rowH * 0.5f});
+                    places();
+                    look();
+                    check(sunk && ia == 0 && ib == 1 && sel == ub, "a drag down the list sends the front sampler to the back, and a drag up brings it back");
+
+                    // the settings beside the picture are the picked sampler's
+                    std::vector<juce::Slider *> sliders;
+                    onMsg([&] {
+                        for (juce::Component *c : view->getChildren())
+                            if (auto *s = dynamic_cast<juce::Slider *>(c))
+                                sliders.push_back(s);
+                        if (juce::ComboBox *blend = boxWith(view.get(), "Multiply"))
+                            blend->setSelectedId(2, juce::sendNotificationSync);
+                        if (sliders.size() == 2) {
+                            sliders[0]->setValue(40.0, juce::sendNotificationSync);
+                            sliders[1]->setValue(50.0, juce::sendNotificationSync);
+                        }
+                    });
+                    runBoth(rig, rb, 0.3, false);
+                    int blendA = -1, blendB = -1;
+                    onMsg([&] {
+                        blendA = stage.settings(proc->member()).blend;
+                        blendB = stage.settings(pb->member()).blend;
+                    });
+                    check(blendA == 0 && blendB == 1 && std::abs(pb->opacityParam()->getValue() - 0.4f) < 0.01f && proc->opacityParam()->getValue() == 1.0f,
+                          "BLEND and OPACITY there set the picked sampler's: blend " + juce::String(blendB) + ", opacity " + juce::String(pb->opacityParam()->getValue(), 2));
+                    check(std::abs(proc->masterParam()->getValue() - 0.5f) < 0.01f && pb->masterParam()->getValue() == 1.0f,
+                          "MASTER there is the whole picture's: the back sampler says it (" + juce::String(proc->masterParam()->getValue(), 2) + "), the others stand at 100%");
+                    onMsg([&] {
+                        if (sliders.size() == 2)
+                            sliders[1]->setValue(100.0, juce::sendNotificationSync);
+                        stage.setLook(pb->member(), 0.6, 0, 0);
+                    });
+                    runBoth(rig, rb, 0.3, false);
+
+                    // the picked one's note ends and its picture goes: a drag in its outline still moves it, a click picks the one seen there
+                    runBoth(rig, rb, 1.5, false, {}, {{0.0, 0x80, 64, 0}});
+                    look();
+                    const bool gone = sel == ub && !rows[1].showing && rows[0].showing;
+                    drag(view->picture(), area.getCentre(), area.getCentre() + juce::Point<float>(-0.2f * area.getWidth(), 0.1f * area.getHeight()));
+                    look();
+                    const bool carried = sel == ub && std::abs(lb.x + 0.2) < 0.004 && std::abs(lb.y - 0.1) < 0.004;
+                    drag(view->picture(), area.getCentre(), area.getCentre());
+                    look();
+                    check(gone && carried && sel == ua, "a picked sampler that shows nothing is still moved by a drag in its outline, and a click picks the one seen there");
+                    onMsg([&] { stage.setLayout(pb->member(), tobo::Layout{}); });
+                }
+                // POP OUT in a dock opens the one window, with that dock's sampler picked
+                bool open = false, closed = false;
+                uint64_t popped = 0;
+                onMsg([&] {
+                    proc->showCompositor();
+                    open = proc->compositorShown() && pb->compositorShown();
+                    popped = view->selected();
+                    StageWindow::close();
+                    closed = !proc->compositorShown();
+                });
+                check(open && closed && popped == ua, "POP OUT opens the one compositor for every sampler, with its own sampler picked");
+                onMsg([&] { view.reset(); });
+            }
             runBoth(rig, rb, 0.5, false, {{0.0, 0x80, 60, 0}}, {{0.0, 0x80, 64, 0}});
+
+            {
+                // ---- the song stops: what was on the screen stays there, to be laid out
+                const auto front = [&] {
+                    std::vector<tobo::LiveLayer> at;
+                    stage.live(at, nullptr);
+                    return at.size() == 2 && at[1].hide && at[1].shown().slot[0].head >= 0;
+                };
+                const bool silent = !front();
+                rig.head.t = 0.0;
+                runBoth(rig, rb, 1.0, true, {{0.1, 0x90, 60, 100}}, {{0.1, 0x90, 64, 100}}, !fast);
+                const bool during = front();
+                runBoth(rig, rb, 1.5, false, {{0.0, 0x80, 60, 0}}, {{0.0, 0x80, 64, 0}});
+                const bool stopped = front();
+                runBoth(rig, rb, 0.4, true, {}, {}, !fast);
+                const bool running = front();
+                runBoth(rig, rb, 0.4, false);
+                check(silent && during && stopped && !running && !front(),
+                      "the song stops: the front sampler's picture stays as it was, though its note has ended, until the song runs again");
+            }
 
             // one pass for both
             onMsg([&] { stage.armAll(); });
@@ -931,8 +1140,10 @@ static int testBody(const juce::String &media, const juce::String &second, const
     kept.rows = 2;
     onMsg([&] { tobo::Stage::get().setLayout(proc->member(), kept); });
     proc->ui().scope = 1;
+    tobo::Stage::get().setFrame(tobo::Frame{3, 4}, false);
     juce::MemoryBlock state;
     proc->getStateInformation(state);
+    tobo::Stage::get().setFrame(tobo::Frame{}, false);
     say("state: " + juce::String((int)state.getSize()) + " bytes");
     {
         std::unique_ptr<ToboProcessor> p2;
@@ -953,6 +1164,8 @@ static int testBody(const juce::String &media, const juce::String &second, const
               "and the same place in the stack: opacity " + juce::String(ls.opacity) + ", master " + juce::String(ls.master) + ", blend " + juce::String(ls.blend) +
                   ", silent " + juce::String(ls.silent) + ", scope " + juce::String(p2->ui().scope));
         check(std::abs(p2->opacityParam()->getValue() - 0.4f) < 1e-6f && std::abs(p2->masterParam()->getValue() - 0.7f) < 1e-6f, "which its two opacity parameters tell the host");
+        const tobo::Frame fr = tobo::Stage::get().frame();
+        check(fr.size == 3 && fr.fps == 4, "and the stage has the frame it was saved with: size " + juce::String(fr.size) + ", rate " + juce::String(fr.fps));
         check(ls.layout == kept, "and the same layout: " + juce::String(ls.layout.x) + ", " + juce::String(ls.layout.y) + ", size " + juce::String(ls.layout.scale) + ", pivot " +
                                      juce::String(ls.layout.pivot) + ", " + juce::String(ls.layout.cols) + " x " + juce::String(ls.layout.rows));
         r2.peak = 0;

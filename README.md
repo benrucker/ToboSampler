@@ -13,7 +13,7 @@ Live has no video window that a plug-in can drive, so the plug-in has a preview 
 - Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow Live's tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
-- Video: the VIDEO dock follows the part of the video the sampler is playing, and can be popped out into a window of its own. Several notes can each get a cell of their own (in a grid of the columns and rows you choose), and each new note can flip or turn its video. A sampler's picture can be moved and sized in the frame. The samplers of a Live Set are layered into one picture, and the opacity of each layer and of the whole picture can be automated. A capture of a pass exports as an MP4 (H.264 + AAC).
+- Video: the VIDEO dock follows the part of the video the sampler is playing. Several notes can each get a cell of their own (in a grid of the columns and rows you choose), and each new note can flip or turn its video. A sampler's picture can be moved and sized in the frame. The samplers of a Live Set are layered into one picture, and one compositor window shows them all, to place each of them by hand. The opacity of each layer and of the whole picture can be automated. A capture of a pass exports as an MP4 (H.264 + AAC).
 - A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
@@ -144,14 +144,14 @@ When it is on, the held keys play one at a time.
 
 ## Video
 
-The VIDEO dock on the right of the window does five things: it shows the picture, it sets how this sampler is layered with the other Bebo Samplers of the Live Set, it sets where this sampler's picture is in the frame, it captures a pass of the song, and it exports that pass as a video file.
+The VIDEO dock on the right of the window does five things: it shows the picture, it sets how this sampler is layered with the other Bebo Samplers of the Live Set, it sets where this sampler's picture is in the frame, it captures a pass of the song, and it exports that pass as a video file. The [Compositor](#compositor) is a separate window that does the same for all samplers at once.
 
 ### Preview
 
 - When the loaded file is a video, the dock shows the frame the sampler is playing. When no note is playing, the last frame stays on screen.
-- POP OUT puts the picture in a window of its own, which stays above Live and can be resized (for a second screen, for example).
+- POP OUT opens the compositor: one window for all samplers, where every sampler's picture can be picked, moved and sized (see [Compositor](#compositor)).
 - Under the picture are the file's name, its size and frame rate, and how the notes are shown: ONE PICTURE, GRID or LAYERS (see [Chord video](#chord-video)).
-- The picture has the shape of the SIZE chosen for the export, so what you see is what the video file will look like.
+- The picture has the shape of the SIZE chosen for the export, so what you see is what the video file will look like. SIZE is one setting for all samplers, so every dock shows the same shape.
 - ALL SAMPLERS / THIS ONE, at the top of the dock, chooses what the dock works on: every Bebo Sampler in the Live Set as one picture (the default), or this sampler alone. The choice covers the preview, the capture and the export, and is saved with the Live Set for each sampler.
 
 ### Stack
@@ -169,9 +169,10 @@ With several Bebo Samplers in a Live Set, their pictures are layers of one stack
   - Keep picture: the last frame stays.
   - Hide picture: the layer is shown only while a note sounds.
 - With VIDEO TRACKS at 2 or more, a hidden layer hides each grid cell by itself: a cell is shown while its note sounds.
+- When Live's transport stops, the picture stays as it was at that moment: a layer that was showing because its note sounded is not hidden, although Live ends the note. So you can stop the song at any point and move the pictures around (in the dock, or in the [Compositor](#compositor)). The layers are hidden again as usual when the song runs again. Notes played by hand while the song is stopped show and hide as usual.
 - A video of another shape than the picture is fitted inside it. The area around it is see-through, not black.
 - With THIS ONE chosen, the sampler is shown alone. Its own OPACITY and MASTER still apply to it, in the preview and in the export. BLEND, SILENT and the order have nothing to act on while it is alone, but they can still be set: they are the layer's settings in the stack, and they apply when ALL SAMPLERS is chosen here or in another sampler.
-- The picture's size and frame rate are those of the lowest layer, unless SIZE and FPS say otherwise.
+- The picture's size and frame rate are those of the lowest layer that has a video, unless SIZE and the frame rate of the EXPORT section say otherwise. With Source size, the picture changes shape when another video becomes the lowest layer. Choose a fixed SIZE to keep it the same.
 
 ### Layout
 
@@ -180,13 +181,26 @@ The LAYOUT section sets where this sampler's picture is in the frame. It applies
 - X and Y move the picture: how far its middle is from the middle of the frame, in percent of the frame's width and height (X 25 % is a quarter of the frame to the right, Y 25 % a quarter down). Parts outside the frame are cut off.
 - SIZE makes it smaller or larger, 10 to 400 %.
 - Drag a number left or right to change it (hold Shift for small steps), or turn the mouse wheel over it. Double-click puts it back.
-- On the picture itself: drag to move this sampler's picture, turn the mouse wheel to size it, double-click to put it back. Near the middle and near 100 % it snaps.
+- On the picture itself: drag to move this sampler's picture, turn the mouse wheel to size it, double-click to put it back. Near the middle and near 100 % it snaps. To place several samplers' pictures, use the [Compositor](#compositor).
 - RESET puts X, Y and SIZE back.
 - TURN is the sampler's NOTE TURN (the same setting as in the options, see [NOTE TURN](#note-turn)): Off, Flip, Right 90 or Left 90.
 - ABOUT (with TURN at Flip) says what a flipped picture is mirrored about:
   - Own middle: the picture is mirrored where it is.
   - Frame middle: the picture is mirrored about the middle of the frame, so a picture that was moved to one side changes sides with every flip.
 - GRID: how many notes of a chord get a picture of their own, and the columns and rows of the grid they are shown in (see [Chord video](#chord-video)). At Off, the picture is the newest note's, and the columns and rows are greyed out.
+
+### Compositor
+
+The compositor is one window for all Bebo Samplers of the Live Set. It shows the whole stack, and every sampler's picture can be placed in it without opening each sampler's own window. POP OUT in any dock opens it, with that dock's sampler picked. There is only one: POP OUT in another sampler brings the same window to the front and picks that sampler. The window stays above Live and can be resized.
+
+- The picture on the left is the frame, always with all samplers. The picked sampler's picture has an outline with its file's name and four corner handles. The outline is dashed while that sampler shows nothing (between its notes, for example).
+- Click a picture to pick its sampler. Where pictures overlap, the one in front is picked. Hold ALT to keep the picked sampler, for one that is behind another.
+- Drag a picture to move it. Drag a corner handle to size it: the opposite corner stays where it is. The mouse wheel sizes the picked picture about its middle. Double-click a picture to put it back. Near the middle and near 100 % it snaps.
+- LAYERS lists the samplers from the front to the back, each by its file's name, with its opacity. A filled dot means the sampler's picture is in the frame now. Click a row to pick that sampler (this is the way to pick one that shows nothing at the moment; once picked, it can be dragged inside its dashed outline). Drag a row up or down to change the order. REVERSE turns the stack over.
+- LAYER holds the picked sampler's settings: the same OPACITY, BLEND, SILENT, X, Y, SIZE, TURN, ABOUT and GRID as in its dock (see [Stack](#stack) and [Layout](#layout)). A change here shows in the dock, and the other way round.
+- FRAME holds what all samplers share: SIZE and the frame rate of the picture, and MASTER, the opacity of the whole picture. MASTER here shows all samplers' MASTER values multiplied. Moving it sets the back sampler's MASTER to that value and all others to 100 %.
+- CAPTURE and EXPORT work as in a dock with ALL SAMPLERS chosen: every sampler is armed and captured together, and the export is the whole stack (see [Capture](#capture) and [Export](#export)). The sound choice and the folder start as they are in the dock the window was first opened from.
+- The window closes with its close button, and when the last Bebo Sampler is removed. Closing it changes nothing: an export that is running goes on.
 
 ### Capture
 
@@ -205,8 +219,9 @@ A capture is one pass of the song. The plug-in writes down which frame every not
 
 EXPORT MP4 writes the take as an MP4 file (H.264 video and AAC audio). It can be clicked once there is a take. With ALL SAMPLERS chosen, it writes the takes of all samplers as one video, layered as in the preview, each at its own place in the song.
 
-- SIZE: Source size (the size of the video file), 1920 x 1080, 1280 x 720, 1080 x 1920 (9:16) or 1080 x 1080 (1:1). A picture of another shape is fitted inside, with black around it.
+- SIZE: Source size (the size of the video file), 1920 x 1080, 1280 x 720, 1080 x 1920 (vertical) or 1080 x 1080 (square). A picture of another shape is fitted inside, with black around it.
 - The box beside SIZE is the frame rate: Source fps (the frame rate of the video file), 24, 25, 30, 50 or 60.
+- SIZE and the frame rate are the same for all samplers: a change in one sampler's dock changes them in every dock. They apply with ALL SAMPLERS and with THIS ONE, and are saved with the Live Set.
 - AUDIO:
   - Sampler output: the sound the sampler made during the capture, as it left the plug-in (before the track's other devices). With ALL SAMPLERS, the sound of all of them, mixed.
   - Audio file...: any audio file, for example the whole song exported from Live. It starts where the capture started, so export the song from the same position.
@@ -239,7 +254,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 - No scripts are needed. Open Sample opens a file dialog by itself.
 - The picture is in the plug-in (the VIDEO dock or its window), not in the host's video window, and there are no "TOBO video" tracks.
 - A video is made with ARM CAPTURE and EXPORT MP4, not with a render script. It holds the samplers' videos only, not the rest of the project's.
-- Each instance is a layer with its own place, opacity and blend, set in its STACK section, and its own position and size in the frame, set in its LAYOUT section. In REAPER, the instances share one video window and the tracks' order decides.
+- Each instance is a layer with its own place, opacity and blend, set in its STACK section, and its own position and size in the frame, set in its LAYOUT section or in the compositor window. In REAPER, the instances share one video window and the tracks' order decides.
 - The look: a dark theme with coloured labels, and a logo of its own. A click on the logo opens an About card that credits TOBO SAMPLER and OtoSampler and links to them.
 - Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
 
@@ -251,7 +266,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 - **The dock says "Load a video file in the sampler to see it here" or "Sound only: no picture to show":** the loaded sample is an audio file. The sampler still plays it.
 - **ARM CAPTURE says "Capturing needs a video file loaded in the sampler":** load a video file first.
 - **EXPORT MP4 cannot be clicked:** there is no take yet ("Capture a take first"). Arm, play in Live, and stop.
-- **A sampler's picture disappears between its notes:** it is not the lowest layer of the stack, and its SILENT is Auto. Set SILENT to Keep picture, or choose THIS ONE to see it alone.
+- **A sampler's picture disappears between its notes:** it is not the lowest layer of the stack, and its SILENT is Auto. Set SILENT to Keep picture, or choose THIS ONE to see it alone. To place it, stop Live while it shows (the picture then stays), or pick it in the compositor's LAYERS list.
 - **The button stays on DISARM after a capture:** one of the samplers did not see Live play (its device or track is off, for example). Click DISARM; the takes of the others are kept.
 - **The exported video's sound is only the sampler:** that is "Sampler output". Export the song from Live as an audio file and choose it with AUDIO > Audio file...
 - **The picture stutters with VIDEO TRACKS above 1:** use fewer video tracks, or a smaller copy of the video file. The export is not affected: it reads every frame it needs.
@@ -260,7 +275,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 
 - `vst3/`: the plug-in.
   - `src/engine`: runs `ToboSampler.jsfx` (with [ysfx](https://github.com/JoepVanlier/ysfx)) and decodes sample files.
-  - `src/plugin`: the VST3, its window, the panel and the VIDEO dock.
+  - `src/plugin`: the VST3, its window, the panel, the VIDEO dock and the compositor window.
   - `src/video`: the preview, the capture and the export.
   - `tools/make_theme.py`: makes the dark theme from the original's panel during the build.
   - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos (see [vst3/README.md](vst3/README.md)).
