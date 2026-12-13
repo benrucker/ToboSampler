@@ -89,6 +89,12 @@ static uint32_t buttonsOf(const juce::ModifierKeys &m)
                       (m.isMiddleButtonDown() ? ysfx_button_middle : 0));
 }
 
+void PanelView::setHidden(bool hidden)
+{
+    if (m_hidden.exchange(hidden) != hidden && !hidden)
+        poke();
+}
+
 void PanelView::poke()
 {
     ++m_inputSeq;
@@ -280,6 +286,10 @@ void PanelView::run()
         const juce::uint32 t0 = juce::Time::getMillisecondCounter();
         if (!m_engine.isLoaded()) {
             wait(200);
+            continue;
+        }
+        if (m_hidden.load()) {
+            wait(250);
             continue;
         }
 

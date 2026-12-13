@@ -3,6 +3,7 @@
 //   tobo_plugintest <media file> <output folder> [fast | hold [seconds]] [second=<media file of a second sampler>]
 #include "plugin/Editor.h"
 #include "plugin/Processor.h"
+#include "plugin/Shown.h"
 #include "video/VideoSource.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -1130,6 +1131,165 @@ static int soakBody(const juce::String &media, const juce::String &second, int c
     return 0;
 }
 
+// What must not go on growing: windows opened and closed, the state saved and loaded, files changed, lookers coming and
+// going. No window is shown: the editors are made and drawn without one.
+static int churnBody(const juce::String &media, const juce::String &second, const juce::File &outDir)
+{
+    std::vector<std::unique_ptr<ToboProcessor>> procs;
+    std::vector<std::unique_ptr<Rig>> rigs;
+    int failed = 0;
+    say("start: " + juce::String(privateMb(), 0) + " MB");
+    onMsg([&] {
+        for (int i = 0; i < 2; ++i)
+            procs.emplace_back(new ToboProcessor());
+    });
+    for (auto &p : procs) {
+        if (!p->engine().isLoaded()) {
+            say("the JSFX did not load: " + p->loadError());
+            return 1;
+        }
+        rigs.emplace_back(new Rig(*p));
+    }
+    auto load = [&](int i, const juce::String &file) {
+        tobo::Engine &e = procs[(size_t)i]->engine();
+        e.requestLoad(file.toStdString());
+        for (int k = 0; k < 600 && (k < 10 || e.readVar("smp_ok") < 1); ++k)
+            rigs[(size_t)i]->run(0.1, false);
+    };
+    auto play = [&](double seconds) {
+        std::vector<std::thread> ts;
+        for (size_t i = 0; i < rigs.size(); ++i)
+            ts.emplace_back([&, i] {
+                std::vector<Ev> evs;
+                for (double t = 0; t < seconds - 0.3; t += 0.25) {
+                    evs.push_back(Ev{t, 0x90, 60 + (int)(t * 4) % 7, 100});
+                    evs.push_back(Ev{t + 0.2, 0x80, 60 + (int)(t * 4) % 7, 0});
+                }
+                rigs[i]->run(seconds, false, evs);
+            });
+        for (auto &t : ts)
+            t.join();
+    };
+    // (grown: by more than `allow` MB over what it was when the round had been gone through once)
+    auto verdict = [&](const char *what, double settled, double allow) {
+        const double now = privateMb();
+        const bool bad = now - settled > allow;
+        say(juce::String(what) + ": " + juce::String(settled, 0) + " MB after the first rounds, " + juce::String(now, 0) + " MB at the end" +
+            (bad ? "  ** GROWS **" : ""));
+        if (bad)
+            ++failed;
+    };
+    load(0, media);
+    load(1, second.isNotEmpty() ? second : media);
+    play(2.0);
+    say("two samplers loaded and played: " + juce::String(privateMb(), 0) + " MB");
+
+    // ---- the window, opened and closed
+    pretendOnScreen(true);
+    double settled = 0;
+    for (int round = 0; round < 40; ++round) {
+        std::unique_ptr<juce::AudioProcessorEditor> ed;
+        onMsg([&] { ed.reset(procs[(size_t)(round % 2)]->createEditor()); });
+        play(0.4);
+        onMsg([&] { ed.reset(); });
+        if (round == 4)
+            settled = privateMb();
+        if (round % 10 == 9)
+            say("  window opened and closed " + juce::String(round + 1) + " times: " + juce::String(privateMb(), 0) + " MB");
+    }
+    verdict("windows", settled, 60);
+
+    // ---- two windows left open, the picture looked at, and let go of
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> a, b;
+        onMsg([&] {
+            a.reset(procs[0]->createEditor());
+            b.reset(procs[1]->createEditor());
+        });
+        static int tag[2];
+        for (int round = 0; round < 6; ++round) {
+            for (int i = 0; i < 2; ++i) {
+                procs[(size_t)i]->monitor().setAll(true);
+                procs[(size_t)i]->monitor().setClient(&tag[i], 640 + 64 * (round % 3), 360 + 36 * (round % 3));
+            }
+            play(3.0);
+            if (round == 1)
+                settled = privateMb();
+            if (round == 5)
+                say("  two windows open, both pictures looked at: " + juce::String(privateMb(), 0) + " MB");
+        }
+        verdict("looking", settled, 80);
+        // (both monitors show the whole stage, from the one set of decoders: the same picture, and not an empty one)
+        for (int i = 0; i < 2; ++i) {
+            const juce::Image img = procs[(size_t)i]->monitor().image();
+            double sum = 0;
+            if (img.isValid()) {
+                juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
+                for (int y = 0; y < bd.height; y += 4)
+                    for (int x = 0; x < bd.width; x += 4)
+                        sum += bd.getPixelColour(x, y).getBrightness();
+                const juce::File f = outDir.getChildFile("churn_monitor_" + juce::String(i) + ".png");
+                f.deleteFile();
+                juce::FileOutputStream os(f);
+                juce::PNGImageFormat().writeImageToStream(img, os);
+            }
+            const double mean = img.isValid() ? sum / ((img.getWidth() / 4.0) * (img.getHeight() / 4.0)) : 0;
+            say("  monitor " + juce::String(i) + ": " + juce::String(img.getWidth()) + " x " + juce::String(img.getHeight()) + ", brightness " +
+                juce::String(mean, 3) + (mean < 0.02 ? "  ** NO PICTURE **" : ""));
+            if (mean < 0.02)
+                ++failed;
+        }
+        const double looking = privateMb();
+        // (the host hides both windows without closing them: their own pictures stop looking too)
+        for (int i = 0; i < 2; ++i)
+            procs[(size_t)i]->monitor().removeClient(&tag[i]);
+        pretendOnScreen(false);
+        play(17.0);
+        const double after = privateMb();
+        say("both windows hidden for 17 s: " + juce::String(after, 0) + " MB" + (after > looking - 20 ? "  ** THE DECODERS WERE NOT LET GO **" : ""));
+        if (after > looking - 20)
+            ++failed;
+        onMsg([&] {
+            a.reset();
+            b.reset();
+        });
+    }
+    pretendOnScreen(false);
+
+    // ---- the state, saved and loaded
+    for (int round = 0; round < 60; ++round) {
+        onMsg([&] {
+            juce::MemoryBlock mb;
+            for (int k = 0; k < 20; ++k)
+                procs[0]->getStateInformation(mb);
+            if (round % 3 == 0)
+                procs[1]->setStateInformation(mb.getData(), (int)mb.getSize());
+        });
+        if (round % 3 == 0)
+            play(0.5);
+        if (round == 8)
+            settled = privateMb();
+    }
+    verdict("state", settled, 60);
+
+    // ---- other files
+    for (int round = 0; round < 12; ++round) {
+        load(round % 2, (round / 2) % 2 ? media : (second.isNotEmpty() ? second : media));
+        play(0.5);
+        if (round == 3)
+            settled = privateMb();
+    }
+    verdict("files", settled, 60);
+
+    onMsg([&] {
+        rigs.clear();
+        procs.clear();
+    });
+    juce::Thread::sleep(300);
+    say("everything closed: " + juce::String(privateMb(), 0) + " MB");
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -1155,13 +1315,15 @@ int main(int argc, char **argv)
     const int soakCount = soak && args.size() > 3 ? std::max(1, args[3].getIntValue()) : 15;
     const double soakSeconds = soak && args.size() > 4 ? std::max(5.0, args[4].getDoubleValue()) : 30.0;
 
+    const bool churn = args.size() > 2 && args[2] == "churn";
     int soakLook = 0;
     for (const juce::String &a : args)
         if (a.startsWith("look="))
             soakLook = a.fromFirstOccurrenceOf("=", false, false).getIntValue();
     int result = 0;
     juce::Thread::launch([&] {
-        result = soak ? soakBody(media, second, soakCount, soakSeconds, soakLook) : testBody(media, second, outDir, fast, hold);
+        result = churn ? churnBody(media, second, outDir)
+                 : soak ? soakBody(media, second, soakCount, soakSeconds, soakLook) : testBody(media, second, outDir, fast, hold);
         juce::MessageManager::getInstance()->stopDispatchLoop();
     });
     juce::MessageManager::getInstance()->runDispatchLoop();

@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "Shown.h"
 #include "Theme.h"
 
 #include <cmath>
@@ -190,6 +191,10 @@ void ToboEditor::toggleDock()
 
 void ToboEditor::timerCallback()
 {
+    // A window the host has hidden draws nothing (and starts again the moment it is back).
+    if (m_panel)
+        m_panel->setHidden(!onScreen(*this));
+
     tobo::Engine &e = m_proc.engine();
     if (!e.isLoaded())
         return;

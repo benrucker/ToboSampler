@@ -10,6 +10,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <list>
@@ -33,6 +34,12 @@ bool isVideoFile(const std::string &path)
     return false;
 }
 
+// The pictures all the open sources keep, together: with many of them open (many samplers, the chord video's sixteen
+// pictures of each) every one keeps fewer.
+static std::atomic<int> g_open{0};
+constexpr size_t kAllCaches = (size_t)768 << 20;
+constexpr size_t kLeastCache = (size_t)8 << 20;
+
 struct VideoSource::Impl {
     AVFormatContext *fmt = nullptr;
     AVCodecContext *dec = nullptr;
@@ -51,11 +58,30 @@ struct VideoSource::Impl {
 
     struct Pic {
         int64_t key;
+        int w, h;
         std::vector<uint8_t> px;
     };
-    std::list<Pic> cache;          // newest first
-    int cw = 0, ch = 0;
+    std::list<Pic> cache;          // newest first; of every size asked for
+    size_t cacheBytes = 0;
+    int cw = 0, ch = 0;            // the size being asked for
     size_t cacheLimit = 0;
+    bool counted = false;
+
+    size_t limit() const
+    {
+        const size_t n = (size_t)std::max(1, g_open.load(std::memory_order_relaxed));
+        return std::min(cacheLimit, std::max(kAllCaches / n, kLeastCache));
+    }
+
+    // Room for a picture of `bytes`: the oldest go (one always stays beside the new one).
+    void makeRoom(size_t bytes)
+    {
+        const size_t most = limit();
+        while (cache.size() >= 2 && cacheBytes + bytes > most) {
+            cacheBytes -= cache.back().px.size();
+            cache.pop_back();
+        }
+    }
     std::vector<uint8_t> tmp;
 
     ~Impl() { closeAll(); }
@@ -73,6 +99,11 @@ struct VideoSource::Impl {
         frameKey = -1;
         draining = false;
         cache.clear();
+        cacheBytes = 0;
+        if (counted) {
+            counted = false;
+            g_open.fetch_sub(1, std::memory_order_relaxed);
+        }
     }
 
     // The next picture of the file into `frame`.
@@ -132,12 +163,14 @@ struct VideoSource::Impl {
             return nullptr;
 
         const size_t bytes = (size_t)w * h * 4;
-        while (!cache.empty() && (cache.size() + 1) * bytes > cacheLimit && cache.size() >= 2)
-            cache.pop_back();
+        makeRoom(bytes);
         cache.emplace_front();
         Pic &pic = cache.front();
         pic.key = key;
+        pic.w = w;
+        pic.h = h;
         pic.px.resize(bytes);
+        cacheBytes += bytes;
 
         if (rot == 0) {
             uint8_t *dst[4] = {pic.px.data(), nullptr, nullptr, nullptr};
@@ -247,6 +280,8 @@ bool VideoSource::open(const std::string &path, int threads, size_t cacheBytes)
     m.info.height = std::max(2, h);
     m.info.duration = (m.fmt->duration != AV_NOPTS_VALUE) ? (double)m.fmt->duration / AV_TIME_BASE : 0;
     m.stream = vs;
+    m.counted = true;
+    g_open.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -255,11 +290,8 @@ const uint8_t *VideoSource::frameAt(double t, int w, int h)
     Impl &m = *d;
     if (m.stream < 0 || w < 1 || h < 1)
         return nullptr;
-    if (w != m.cw || h != m.ch) {
-        m.cache.clear();
-        m.cw = w;
-        m.ch = h;
-    }
+    m.cw = w;
+    m.ch = h;
     if (!(t >= 0))
         t = 0;
     if (m.info.duration > 0 && t > m.info.duration - m.frameDur)
@@ -267,7 +299,7 @@ const uint8_t *VideoSource::frameAt(double t, int w, int h)
     const int64_t want = (int64_t)std::floor(t / m.frameDur + 1e-4);
 
     for (auto it = m.cache.begin(); it != m.cache.end(); ++it) {
-        if (it->key == want) {
+        if (it->key == want && it->w == w && it->h == h) {
             if (it != m.cache.begin())
                 m.cache.splice(m.cache.begin(), m.cache, it);
             return m.cache.front().px.data();
@@ -285,7 +317,7 @@ const uint8_t *VideoSource::frameAt(double t, int w, int h)
     }
     // After a jump, the pictures just before are kept as well: playing backwards asks for them next.
     const size_t bytes = (size_t)w * h * 4;
-    const int64_t back = std::max<int64_t>(3, jumped ? std::min<int64_t>(48, (int64_t)(m.cacheLimit / bytes) / 2) : 0);
+    const int64_t back = std::max<int64_t>(3, jumped ? std::min<int64_t>(48, (int64_t)(m.limit() / bytes) / 2) : 0);
 
     for (int guard = 0; guard < 100000; ++guard) {
         if (!m.decodeNext())
@@ -297,14 +329,17 @@ const uint8_t *VideoSource::frameAt(double t, int w, int h)
     }
     if (!m.haveFrame || !m.frame->data[0]) {
         // The file ended before that picture: the last one there was stays, and answers for this one from now on.
-        if (m.cache.empty())
-            return nullptr;
-        if (m.cache.front().key != want) {
-            Impl::Pic copy = m.cache.front();
+        for (auto it = m.cache.begin(); it != m.cache.end(); ++it) {
+            if (it->w != w || it->h != h)
+                continue;
+            Impl::Pic copy = *it;
             copy.key = want;
+            m.makeRoom(copy.px.size());
+            m.cacheBytes += copy.px.size();
             m.cache.push_front(std::move(copy));
+            return m.cache.front().px.data();
         }
-        return m.cache.front().px.data();
+        return nullptr;
     }
     return m.keep(want);
 }

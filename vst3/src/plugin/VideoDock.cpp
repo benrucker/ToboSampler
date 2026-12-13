@@ -1,4 +1,5 @@
 #include "VideoDock.h"
+#include "Shown.h"
 
 #include <cmath>
 
@@ -30,22 +31,32 @@ MonitorView::MonitorView(ToboProcessor &p) : m_proc(p), m_monitor(p.monitor())
 {
     setOpaque(true);
     m_monitor.addChangeListener(this);
+    startTimer(200);
 }
 
 MonitorView::~MonitorView()
 {
+    stopTimer();
     m_monitor.removeChangeListener(this);
     m_monitor.removeClient(this);
 }
 
 void MonitorView::refreshClient()
 {
-    if (!isShowing() || getWidth() < 8 || getHeight() < 8) {
-        m_monitor.removeClient(this);
-        return;
+    int w = 0, h = 0;
+    if (getWidth() >= 8 && getHeight() >= 8 && onScreen(*this)) {
+        const float s = juce::Component::getApproximateScaleFactorForComponent(this);
+        w = (int)std::lround(getWidth() * s);
+        h = (int)std::lround(getHeight() * s);
     }
-    const float s = juce::Component::getApproximateScaleFactorForComponent(this);
-    m_monitor.setClient(this, (int)std::lround(getWidth() * s), (int)std::lround(getHeight() * s));
+    if (w == m_toldW && h == m_toldH)
+        return;
+    m_toldW = w;
+    m_toldH = h;
+    if (w < 8 || h < 8)
+        m_monitor.removeClient(this);
+    else
+        m_monitor.setClient(this, w, h);
 }
 
 void MonitorView::paint(juce::Graphics &g)

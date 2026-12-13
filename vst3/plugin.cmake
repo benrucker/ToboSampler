@@ -35,6 +35,8 @@ target_sources(ToboSampler PRIVATE
     "src/plugin/Editor.h"
     "src/plugin/PanelView.cpp"
     "src/plugin/PanelView.h"
+    "src/plugin/Shown.cpp"
+    "src/plugin/Shown.h"
     "src/plugin/VideoDock.cpp"
     "src/plugin/VideoDock.h"
     "src/plugin/Theme.h"

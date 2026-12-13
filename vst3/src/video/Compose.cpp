@@ -51,6 +51,7 @@ VideoSource *Compositor::source(int slot, int total)
             return nullptr;
         m_src[slot] = std::move(s);
     }
+    m_unused[slot] = 0;
     return m_src[slot].get();
 }
 
@@ -202,6 +203,11 @@ void Compositor::render(const Scene &scene, uint8_t *dst, int w, int h, int stri
     if (!m_ok || w < 1 || h < 1)
         return;
     const int n = std::min(16, std::max(1, scene.n));
+
+    // The decoders of pictures that are no longer shown (fewer notes than before) are let go after a while.
+    for (int k = std::max(1, n); k < 16; ++k)
+        if (m_src[k] && ++m_unused[k] > 600)
+            m_src[k].reset();
 
     // The area the pictures share: the frame, scaled and moved.
     const Layout lay = layout.limited();

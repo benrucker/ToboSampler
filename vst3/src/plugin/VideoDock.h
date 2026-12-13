@@ -8,7 +8,7 @@
 
 // The live picture, in the dock and in the window of its own. This sampler's pictures are laid out in it by hand: a
 // drag moves them in the frame, the wheel makes them larger or smaller, a double click puts them back.
-class MonitorView : public juce::Component, private juce::ChangeListener {
+class MonitorView : public juce::Component, private juce::ChangeListener, private juce::Timer {
 public:
     explicit MonitorView(ToboProcessor &p);
     ~MonitorView() override;
@@ -16,7 +16,8 @@ public:
     void resized() override { refreshClient(); }
     void parentHierarchyChanged() override { refreshClient(); }
     void visibilityChanged() override { refreshClient(); }
-    // Tells the monitor how many pixels this view has (or that it is not shown).
+    // Tells the monitor how many pixels this view has (or that it is not shown: the host may hide the window and say
+    // nothing, so this is asked again every so often).
     void refreshClient();
 
     void mouseDown(const juce::MouseEvent &e) override;
@@ -27,6 +28,7 @@ public:
 
 private:
     void changeListenerCallback(juce::ChangeBroadcaster *) override { repaint(); }
+    void timerCallback() override { refreshClient(); }
     // Where the frame is drawn in this view.
     juce::Rectangle<float> frameArea();
     bool canLayOut();
@@ -35,6 +37,7 @@ private:
     tobo::Monitor &m_monitor;
     tobo::Layout m_from;
     bool m_moving = false, m_moved = false;
+    int m_toldW = 0, m_toldH = 0;      // what the monitor was last told (0: that nobody is looking)
 };
 
 // A number to drag: sideways changes it, the wheel too, a double click puts it back.

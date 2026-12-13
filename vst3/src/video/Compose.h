@@ -76,6 +76,7 @@ private:
     bool m_ok = false;
     VideoInfo m_info;
     std::unique_ptr<VideoSource> m_src[16];
+    int m_unused[16] = {};         // pictures drawn since that one's decoder was last asked for anything
     int m_threadsFor = 0;
 };
 

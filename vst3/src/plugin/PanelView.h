@@ -37,6 +37,7 @@ public:
     void filesDropped(const juce::StringArray &files, int x, int y) override;
 
     std::function<void()> onLogo;      // the logo was clicked
+    void setHidden(bool hidden);       // the host has the window hidden: nothing is drawn until it shows again
 
 private:
     void run() override;
@@ -73,5 +74,6 @@ private:
     bool m_frontNew = false;
     int m_dirtyX0 = 0, m_dirtyY0 = 0, m_dirtyX1 = 0, m_dirtyY1 = 0;    // what changed since the last paint, in pixels
     std::atomic<uint32_t> m_inputSeq{0};
+    std::atomic<bool> m_hidden{false};
     juce::Image m_image;
 };
