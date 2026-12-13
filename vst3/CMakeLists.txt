@@ -92,6 +92,9 @@ target_include_directories(tobo_shot PRIVATE "${TOBO_DEPS}/ysfx/thirdparty/stb")
 add_custom_command(TARGET tobo_shot POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${TOBO_FFMPEG_DLLS} "$<TARGET_FILE_DIR:tobo_shot>")
 
+add_executable(tobo_bench "tests/bench.cpp")
+target_link_libraries(tobo_bench PRIVATE tobo_engine)
+
 if(TOBO_BUILD_PLUGIN)
     include("plugin.cmake")
 endif()

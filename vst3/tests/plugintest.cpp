@@ -904,6 +904,168 @@ static int testBody(const juce::String &media, const juce::String &second, const
     return bad;
 }
 
+// ---------------------------------------------------------------- many samplers, no window: what a full Live Set costs
+//   tobo_plugintest <media> <out folder> soak [count] [seconds] [second=<media of every other sampler>]
+// Each sampler plays chords on a thread of its own, by the clock. Printed every 5 s: the memory, the processor time,
+// the longest wait of the message thread, the longest block, and what the samplers told the host.
+
+struct HostEar : juce::AudioProcessorListener {
+    std::atomic<int> values{0}, gestures{0}, changes{0};
+    void audioProcessorParameterChanged(juce::AudioProcessor *, int, float) override { ++values; }
+    void audioProcessorChanged(juce::AudioProcessor *, const ChangeDetails &) override { ++changes; }
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor *, int) override { ++gestures; }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor *, int) override {}
+};
+
+struct Beat : juce::Timer {
+    double last = 0;
+    std::atomic<double> worst{0};
+    void timerCallback() override
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (last > 0)
+            worst = std::max(worst.load(), now - last);
+        last = now;
+    }
+};
+
+#if defined(_WIN32)
+#include <psapi.h>
+static double privateMb()
+{
+    PROCESS_MEMORY_COUNTERS_EX pm{};
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof(pm));
+    return (double)pm.PrivateUsage / (1024.0 * 1024.0);
+}
+static double cpuSeconds()
+{
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    const auto v = [](const FILETIME &f) { return (double)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) * 1e-7; };
+    return v(k) + v(u);
+}
+#else
+static double privateMb() { return 0; }
+static double cpuSeconds() { return 0; }
+#endif
+
+static int soakBody(const juce::String &media, const juce::String &second, int count, double seconds, int lookers)
+{
+    std::vector<std::unique_ptr<ToboProcessor>> procs;
+    std::vector<std::unique_ptr<Rig>> rigs;
+    HostEar ear;
+    Beat beat;
+    say("start: " + juce::String(privateMb(), 0) + " MB");
+    onMsg([&] {
+        for (int i = 0; i < count; ++i) {
+            procs.emplace_back(new ToboProcessor());
+            procs.back()->addListener(&ear);
+        }
+        beat.startTimer(10);
+    });
+    for (auto &p : procs) {
+        if (!p->engine().isLoaded()) {
+            say("the JSFX did not load: " + p->loadError());
+            return 1;
+        }
+        rigs.emplace_back(new Rig(*p));
+    }
+    say(juce::String(count) + " samplers made: " + juce::String(privateMb(), 0) + " MB");
+
+    // ---- the files in (every sampler on a thread of its own, as a host with one track each)
+    const double l0 = juce::Time::getMillisecondCounterHiRes(), c0 = cpuSeconds();
+    {
+        std::vector<std::thread> ts;
+        for (int i = 0; i < count; ++i)
+            ts.emplace_back([&, i] {
+                tobo::Engine &e = procs[(size_t)i]->engine();
+                e.requestLoad((i % 2 ? second : media).toStdString());
+                for (int k = 0; k < 3000 && e.readVar("smp_ok") < 1; ++k)
+                    rigs[(size_t)i]->run(0.1, false);
+            });
+        for (auto &t : ts)
+            t.join();
+    }
+    say("loaded in " + juce::String((juce::Time::getMillisecondCounterHiRes() - l0) / 1000.0, 1) + " s (" + juce::String(cpuSeconds() - c0, 1) +
+        " s of processor time): " + juce::String(privateMb(), 0) + " MB, message thread waited at most " + juce::String(beat.worst.load(), 0) + " ms");
+    beat.worst = 0;
+    ear.values = 0; ear.gestures = 0; ear.changes = 0;
+    // (as many monitors looking at the whole stage as asked: what a window left alive costs)
+    static int lookTag[64];
+    for (int i = 0; i < std::min(lookers, std::min(count, 64)); ++i) {
+        procs[(size_t)i]->monitor().setAll(true);
+        procs[(size_t)i]->monitor().setClient(&lookTag[i], 640, 360);
+    }
+    say(juce::String(lookers) + " monitors looking");
+
+    // ---- the song: a chord of four notes every half second on every sampler
+    std::atomic<bool> stop{false};
+    std::vector<std::atomic<double>> longest((size_t)count), spent((size_t)count);
+    std::vector<std::thread> ts;
+    for (int i = 0; i < count; ++i)
+        ts.emplace_back([&, i] {
+            Rig &r = *rigs[(size_t)i];
+            juce::AudioBuffer<float> buf(2, r.block);
+            juce::MidiBuffer midi;
+            r.head.playing = true;
+            const double wall0 = juce::Time::getMillisecondCounterHiRes();
+            const int per = (int)(0.5 * r.rate / r.block);
+            for (juce::int64 b = 0; !stop.load(); ++b) {
+                midi.clear();
+                const int root = 48 + (int)((b / per + i) % 12);
+                if (b % per == 0)
+                    for (int n : {0, 4, 7, 12})
+                        midi.addEvent(juce::MidiMessage::noteOn(1, root + n, (juce::uint8)100), 0);
+                if (b % per == per - 2)
+                    for (int n : {0, 4, 7, 12})
+                        midi.addEvent(juce::MidiMessage::noteOff(1, root + n), 0);
+                buf.clear();
+                const double a = juce::Time::getMillisecondCounterHiRes();
+                r.proc.processBlock(buf, midi);
+                const double d = juce::Time::getMillisecondCounterHiRes() - a;
+                longest[(size_t)i] = std::max(longest[(size_t)i].load(), d);
+                spent[(size_t)i] = spent[(size_t)i].load() + d;
+                r.peak = std::max(r.peak, (double)buf.getMagnitude(0, r.block));
+                r.head.t = (double)(b + 1) * r.block / r.rate;
+                const double due = wall0 + (double)(b + 1) * r.block / r.rate * 1000.0, now = juce::Time::getMillisecondCounterHiRes();
+                if (due > now)
+                    juce::Thread::sleep((int)(due - now));
+            }
+            r.head.playing = false;
+        });
+
+    double cpuWas = cpuSeconds();
+    for (double t = 5; t <= seconds + 0.01; t += 5) {
+        juce::Thread::sleep(5000);
+        const double cpu = cpuSeconds();
+        double lg = 0, sp = 0, pk = 1e9;
+        for (int i = 0; i < count; ++i) {
+            lg = std::max(lg, longest[(size_t)i].exchange(0));
+            sp += spent[(size_t)i].exchange(0);
+            pk = std::min(pk, rigs[(size_t)i]->peak);
+        }
+        say(juce::String(t, 0) + " s: " + juce::String(privateMb(), 0) + " MB, processor " + juce::String((cpu - cpuWas) / 5.0 * 100.0, 0) +
+            "% of one core (sound alone " + juce::String(sp / 5000.0 * 100.0, 0) + "%), longest block " + juce::String(lg, 2) +
+            " ms, message thread waited at most " + juce::String(beat.worst.exchange(0), 0) + " ms, told the host: " + juce::String(ear.values.exchange(0)) +
+            " values, " + juce::String(ear.gestures.exchange(0)) + " gestures, " + juce::String(ear.changes.exchange(0)) + " changes; quietest sampler's peak " +
+            juce::String(pk, 3));
+        cpuWas = cpu;
+    }
+    stop = true;
+    for (auto &t : ts)
+        t.join();
+    onMsg([&] {
+        beat.stopTimer();
+        for (auto &p : procs)
+            p->removeListener(&ear);
+        for (int i = 0; i < std::min(lookers, std::min(count, 64)); ++i)
+            procs[(size_t)i]->monitor().removeClient(&lookTag[i]);
+        rigs.clear();
+        procs.clear();
+    });
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -925,9 +1087,17 @@ int main(int argc, char **argv)
     const bool fast = args.size() > 2 && args[2] == "fast";
     const double hold = args.size() > 2 && args[2] == "hold" ? (args.size() > 3 ? std::max(1.0, args[3].getDoubleValue()) : 60.0) : 0.0;
 
+    const bool soak = args.size() > 2 && args[2] == "soak";
+    const int soakCount = soak && args.size() > 3 ? std::max(1, args[3].getIntValue()) : 15;
+    const double soakSeconds = soak && args.size() > 4 ? std::max(5.0, args[4].getDoubleValue()) : 30.0;
+
+    int soakLook = 0;
+    for (const juce::String &a : args)
+        if (a.startsWith("look="))
+            soakLook = a.fromFirstOccurrenceOf("=", false, false).getIntValue();
     int result = 0;
     juce::Thread::launch([&] {
-        result = testBody(media, second, outDir, fast, hold);
+        result = soak ? soakBody(media, second, soakCount, soakSeconds, soakLook) : testBody(media, second, outDir, fast, hold);
         juce::MessageManager::getInstance()->stopDispatchLoop();
     });
     juce::MessageManager::getInstance()->runDispatchLoop();
