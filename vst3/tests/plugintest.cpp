@@ -913,6 +913,45 @@ static int testBody(const juce::String &media, const juce::String &second, const
                     look();
                     check(gone && carried && sel == ua, "a picked sampler that shows nothing is still moved by a drag in its outline, and a click picks the one seen there");
                     onMsg([&] { stage.setLayout(pb->member(), tobo::Layout{}); });
+
+                    // a chord in a row of three cells: its outline is the whole area, but only its pictures are it to a click
+                    onMsg([&] {
+                        pb->setVideoTracks(3);
+                        tobo::Layout three;
+                        three.cols = 3;
+                        three.rows = 1;
+                        stage.setLayout(pb->member(), three);
+                    });
+                    runBoth(rig, rb, 1.2, false, {}, {{0.1, 0x90, 64, 100}, {0.1, 0x90, 67, 100}, {0.1, 0x90, 71, 100}});
+                    look();
+                    const std::vector<juce::Rectangle<float>> cells = rows[1].painted;
+                    const juce::Rectangle<float> whole = rows[1].box;
+                    const auto inView = [&](juce::Point<float> p) { return juce::Point<float>(area.getX() + p.x * area.getWidth(), area.getY() + p.y * area.getHeight()); };
+                    const juce::Point<float> empty(whole.getCentreX(), whole.getY() + 0.04f);
+                    bool bare = cells.size() == 3 && whole.contains(empty);
+                    for (const juce::Rectangle<float> &c : cells)
+                        bare = bare && !c.contains(empty) && whole.contains(c) && c.getHeight() < whole.getHeight() * 0.6f;
+                    say("  the chord's pictures: " + juce::String((int)cells.size()) + (cells.empty() ? juce::String() : ", the first " + cells[0].toString()) + " in " + whole.toString());
+                    shot(view.get(), outDir.getChildFile("c3_grid.png"));
+                    if (bare) {
+                        drag(view->picture(), inView(cells[1].getCentre()), inView(cells[1].getCentre()));
+                        look();
+                        const bool on = sel == ub;
+                        drag(view->picture(), inView(empty), inView(empty));
+                        look();
+                        const bool off = sel == ua;
+                        drag(view->picture(), inView(cells[2].getCentre()), inView(cells[2].getCentre()) + juce::Point<float>(0.0f, 0.1f * area.getHeight()));
+                        look();
+                        check(on && off && sel == ub && std::abs(lb.y - 0.1) < 0.004,
+                              "a chord's grid is picked and moved by its pictures; a click on the empty part of its area picks what is seen there");
+                    } else {
+                        check(false, "a chord in a row of three paints three pictures that leave part of its area empty");
+                    }
+                    onMsg([&] {
+                        pb->setVideoTracks(1);
+                        stage.setLayout(pb->member(), tobo::Layout{});
+                    });
+                    runBoth(rig, rb, 1.5, false, {}, {{0.0, 0x80, 64, 0}, {0.0, 0x80, 67, 0}, {0.0, 0x80, 71, 0}});
                 }
                 // POP OUT in a dock opens the one window, with that dock's sampler picked
                 bool open = false, closed = false;

@@ -208,11 +208,32 @@ uint64_t StagePicture::pictureAt(juce::Point<float> at, bool keepPicked)
         if (row && row->video && boxInView(*row).contains(at))
             return row->uid;
     }
+    // (only where a picture is painted: the rest of its outline is someone else's, or nobody's)
+    const juce::Rectangle<float> area = frameArea();
+    if (area.isEmpty())
+        return 0;
+    const juce::Point<float> p((at.x - area.getX()) / area.getWidth(), (at.y - area.getY()) / area.getHeight());
     const std::vector<StageRow> &rows = m_view.rows();
-    for (size_t i = rows.size(); i-- > 0;)
-        if (rows[i].showing && boxInView(rows[i]).contains(at))
-            return rows[i].uid;
+    for (size_t i = rows.size(); i-- > 0;) {
+        if (!rows[i].showing)
+            continue;
+        for (const juce::Rectangle<float> &r : rows[i].painted)
+            if (r.contains(p))
+                return rows[i].uid;
+    }
     return 0;
+}
+
+uint64_t StagePicture::heldAt(juce::Point<float> at, bool keepPicked, uint64_t *under)
+{
+    const uint64_t uid = pictureAt(at, keepPicked);
+    const StageRow *picked = m_view.row(m_view.selected());
+    if (picked && picked->video && !picked->showing && uid != picked->uid && boxInView(*picked).contains(at)) {
+        if (under)
+            *under = uid;
+        return picked->uid;
+    }
+    return uid;
 }
 
 void StagePicture::mouseMove(const juce::MouseEvent &e)
@@ -221,7 +242,7 @@ void StagePicture::mouseMove(const juce::MouseEvent &e)
     if (c >= 0)
         setMouseCursor(c == 0 || c == 2 ? juce::MouseCursor::TopLeftCornerResizeCursor : juce::MouseCursor::TopRightCornerResizeCursor);
     else
-        setMouseCursor(pictureAt(e.position, true) != 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor(heldAt(e.position, e.mods.isAltDown()) != 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void StagePicture::mouseDown(const juce::MouseEvent &e)
@@ -240,14 +261,9 @@ void StagePicture::mouseDown(const juce::MouseEvent &e)
         m_anchor = cornerOf(row->box, (c + 2) % 4);
         return;
     }
-    uint64_t uid = pictureAt(e.position, e.mods.isAltDown());
-    // (The picked one shows nothing now: its outline is all there is to take hold of, so a drag in it is for it. A click
-    // is still for the one seen there.)
-    const StageRow *picked = m_view.row(m_view.selected());
-    if (picked && picked->video && !picked->showing && uid != picked->uid && boxInView(*picked).contains(e.position)) {
-        m_under = uid;
-        uid = picked->uid;
-    }
+    // (The picked one may show nothing now: its outline is all there is to take hold of, so a drag in it is for it. A
+    // click is still for the one seen there.)
+    const uint64_t uid = heldAt(e.position, e.mods.isAltDown(), &m_under);
     if (uid == 0)
         return;
     m_view.select(uid);
@@ -306,7 +322,7 @@ void StagePicture::mouseUp(const juce::MouseEvent &)
 
 void StagePicture::mouseDoubleClick(const juce::MouseEvent &e)
 {
-    const uint64_t uid = pictureAt(e.position, true);
+    const uint64_t uid = heldAt(e.position, e.mods.isAltDown());
     ToboProcessor *proc = ToboProcessor::ofMember(uid);
     if (!proc || cornerAt(e.position) >= 0)
         return;
@@ -619,7 +635,8 @@ void StageView::refreshRows()
         const bool one = n == 1 || l.scene.layers;
         const int turn = l.scene.slot[0].turn;
         int vw = 0, vh = 0;
-        if (one && turn % 2 == 0 && m_monitor.sizeOf(l.uid, vw, vh)) {
+        const bool sized = m_monitor.sizeOf(l.uid, vw, vh);
+        if (one && turn % 2 == 0 && sized) {
             const double k = std::min(fw / vw, fh / vh);
             r.w1 = (float)(vw * k / fw);
             r.h1 = (float)(vh * k / fh);
@@ -627,6 +644,34 @@ void StageView::refreshRows()
         r.mirrored = one && turn >= 4 && lay.pivot == 1;
         const float w = r.w1 * (float)lay.scale, h = r.h1 * (float)lay.scale;
         r.box = {(float)(0.5 + (r.mirrored ? -lay.x : lay.x)) - w * 0.5f, (float)(0.5 + lay.y) - h * 0.5f, w, h};
+        // What it paints of that now. A grid paints the pictures in its cells: each fits inside its cell (on its side
+        // it fills the cell), and a cell without a picture is nothing.
+        if (r.showing && one) {
+            r.painted.push_back(r.box);
+        } else if (r.showing) {
+            const tobo::Scene s = l.shown();
+            int cols = 1, rws = 1;
+            lay.grid(n, cols, rws);
+            const double cw = lay.scale / cols, ch = lay.scale / rws;
+            for (int k = 0; k < n; ++k) {
+                const tobo::SlotView &v = s.slot[k];
+                if (!(v.head >= 0))
+                    continue;
+                double cx = 0.5 + lay.x - lay.scale * 0.5 + (k % cols) * cw;
+                const double cy = 0.5 + lay.y - lay.scale * 0.5 + (k / cols) * ch;
+                if (lay.pivot == 1 && v.turn >= 4)
+                    cx = 1.0 - (cx + cw);
+                double pw = cw, ph = ch;
+                if (sized) {
+                    const bool side = v.turn % 2 == 1;
+                    const double rw = side ? vh : vw, rh = side ? vw : vh;
+                    const double q = side ? std::max(cw * fw / rw, ch * fh / rh) : std::min(cw * fw / rw, ch * fh / rh);
+                    pw = std::min(cw, rw * q / fw);
+                    ph = std::min(ch, rh * q / fh);
+                }
+                r.painted.push_back({(float)(cx + (cw - pw) * 0.5), (float)(cy + (ch - ph) * 0.5), (float)pw, (float)ph});
+            }
+        }
         rows.push_back(std::move(r));
     }
 

@@ -17,20 +17,21 @@ struct StageRow {
     double opacity = 1, master = 1;
     tobo::Layout layout;
     juce::Rectangle<float> box;    // where its pictures are: in frame widths and heights, from the frame's top left
+    std::vector<juce::Rectangle<float>> painted;   // the parts of the box it paints now (a grid: the pictures in its cells)
     float w1 = 1, h1 = 1;          // the box at SIZE 100%
     bool mirrored = false;         // turned over about the frame's middle line: its X counts the other way
 
     bool operator==(const StageRow &o) const
     {
         return uid == o.uid && name == o.name && video == o.video && showing == o.showing && opacity == o.opacity && master == o.master &&
-               layout == o.layout && box == o.box && w1 == o.w1 && h1 == o.h1 && mirrored == o.mirrored;
+               layout == o.layout && box == o.box && painted == o.painted && w1 == o.w1 && h1 == o.h1 && mirrored == o.mirrored;
     }
 };
 
 class StageView;
 
-// The picture of the stack. A click picks the sampler whose picture is under it (the one in front; with ALT the picked
-// one stays), a drag moves it, the corners of the picked one and the wheel size it, a double click puts it back.
+// The picture of the stack. A click picks the sampler whose picture is under it (the one in front, and only where it
+// paints: the empty parts of a grid are not it; with ALT the picked one stays, anywhere in its outline), a drag moves it, the corners of the picked one and the wheel size it, a double click puts it back.
 // (The picked one that shows nothing at the moment is moved by a drag in its outline all the same.)
 class StagePicture : public juce::Component, private juce::ChangeListener, private juce::Timer {
 public:
@@ -62,6 +63,9 @@ private:
     int cornerAt(juce::Point<float> at);
     // The sampler whose picture is under that point (the one in front); 0: none.
     uint64_t pictureAt(juce::Point<float> at, bool keepPicked);
+    // The one a press there takes hold of: that one, or the picked one when it shows nothing and the point is in its
+    // outline (`under`: the one seen there, then).
+    uint64_t heldAt(juce::Point<float> at, bool keepPicked, uint64_t *under = nullptr);
 
     StageView &m_view;
     tobo::Monitor &m_monitor;
