@@ -1,7 +1,8 @@
 // How long the panel's picture and the sound take, with no host and no window.
 //   tobo_bench <jsfx> <sample file> [scale=1.0] [dock=0|1]
 // Prints the time of a frame of @gfx (at rest, with the pointer moving, with a knob turning, with notes sounding, with
-// a flag of the waveform dragged) and the time of a block of sound for 1, 8 and 32 voices.
+// a flag of the waveform dragged, with the sample view zoomed and moved by a drag and by the wheel) and the time of a
+// block of sound for 1, 8 and 32 voices.
 #include "engine/Engine.h"
 
 #include <algorithm>
@@ -92,6 +93,7 @@ int main(int argc, char **argv)
     const int W = (int)(1152 * scale + 0.5), H = (int)((keys ? 752 : 636) * scale + 0.5);
     std::vector<uint32_t> px((size_t)W * H, 0);
     int mx = -100, my = -100, mb = 0;
+    double wheel = 0;      // (a notch of the wheel is 60 / 256 here)
     auto frame = [&]() -> double {
         ysfx_gfx_config_t gc{};
         gc.pixel_width = (uint32_t)W; gc.pixel_height = (uint32_t)H; gc.pixel_stride = (uint32_t)W * 4;
@@ -100,7 +102,8 @@ int main(int argc, char **argv)
         gc.get_drop_file = &noDrop;
         auto a = Clock::now();
         ysfx_gfx_setup(e.fx(), &gc);
-        ysfx_gfx_update_mouse(e.fx(), 0, (int)(mx * scale), (int)(my * scale), (uint32_t)((mb & 1) ? ysfx_button_left : 0), 0, 0);
+        ysfx_gfx_update_mouse(e.fx(), 0, (int)(mx * scale), (int)(my * scale), (uint32_t)((mb & 1) ? ysfx_button_left : 0), wheel, 0);
+        wheel = 0;
         ysfx_gfx_set_window_state(e.fx(), true, true, true);
         ysfx_gfx_run(e.fx());
         return ms(a, Clock::now());
@@ -109,7 +112,7 @@ int main(int argc, char **argv)
     // the sample in (the loader works on a thread of the engine's; blocks go on meanwhile)
     e.requestLoad(argv[2]);
     bool ok = false;
-    for (int i = 0; i < 3000 && !ok; ++i) {
+    for (int i = 0; i < 20000 && !ok; ++i) {      // (a minute of sound takes half a minute here)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         block();
         frame();
@@ -129,6 +132,22 @@ int main(int argc, char **argv)
       for (int i = 0; i < 60; ++i) { my = 388 - i; block(); s.add(frame()); } mb = 0; frame(); s.print("VOLUME knob turning"); }
     { Stat s; mx = 410; my = 28; mb = 0; frame(); frame(); mb = 1; frame();
       for (int i = 0; i < 60; ++i) { mx = 410 + i; block(); s.add(frame()); } mb = 0; frame(); s.print("L flag dragged"); }
+    // the sample view: a drag down zooms in (20 a doubling), sideways moves along the sample; the wheel zooms too
+    {
+        const double start0 = e.sliderValue(5);
+        { Stat s; mx = 600; my = 100; mb = 0; frame(); frame(); mb = 1; frame();
+          for (int i = 0; i < 60; ++i) { my = 100 + i * 3; block(); s.add(frame()); } mb = 0; frame(); s.print("view zoomed in by a drag"); }
+        printf("      (zoom %.0f, view from %.4f of the sample)\n", e.readVar("g_vz"), e.readVar("g_v0"));
+        { Stat s; mx = 600; my = 140; mb = 0; frame(); frame(); mb = 1; frame();
+          for (int i = 0; i < 60; ++i) { mx = 600 + (i < 30 ? -i : i - 60) * 9; block(); s.add(frame()); } mb = 0; frame(); s.print("zoomed view moved by a drag"); }
+        { Stat s; mx = 27; my = 21; mb = 0; frame(); frame(); mb = 1; frame();
+          for (int i = 0; i < 60; ++i) { mx = 27 + i * 6; block(); s.add(frame()); } mb = 0; frame(); s.print("S flag dragged in the zoomed view"); }
+        { Stat s; mx = 600; my = 140; mb = 0; frame(); frame();
+          for (int i = 0; i < 60; ++i) { wheel = (i < 30 ? -1 : 1) * 60.0 / 256; block(); s.add(frame()); } s.print("view zoomed by the wheel"); }
+        mx = 600; my = 140; wheel = -200; frame();      // all of the sample on the screen again, START where it was
+        e.setSliderValue(5, start0);
+        for (int i = 0; i < 5; ++i) { block(); frame(); }
+    }
     { Stat s; mx = -100; my = -100; note(60, 100); note(64, 100); note(67, 100);
       for (int i = 0; i < 60; ++i) { block(); block(); block(); s.add(frame()); }
       note(60, 0); note(64, 0); note(67, 0); s.print("three notes sounding"); }

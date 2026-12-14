@@ -202,8 +202,11 @@ void PanelView::mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheel
     mouse(e);
     {
         const juce::ScopedLock lock(m_inLock);
-        m_wheel += w.deltaY;                   // (a notch is 60/256 here and 120 in the JSFX: ysfx multiplies by 512)
-        m_hwheel += w.deltaX;
+        // (a notch is 60/256 here and 120 in the JSFX: ysfx multiplies by 512.) With Shift the wheel counts as a
+        // sideways one too: ysfx tells the JSFX of Shift only while a button is down, so the sample view's
+        // "Shift + wheel" would never be seen. (The view moves when the sideways wheel does; a knob takes the other.)
+        m_wheel += w.deltaY;
+        m_hwheel += w.deltaX + (e.mods.isShiftDown() && w.deltaX == 0 ? w.deltaY : 0);
     }
     poke();
 }

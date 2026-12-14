@@ -95,6 +95,10 @@ add_custom_command(TARGET tobo_shot POST_BUILD
 add_executable(tobo_bench "tests/bench.cpp")
 target_link_libraries(tobo_bench PRIVATE tobo_engine)
 
+# the sample view: the pointer moved as a hand would, and what the view and the markers do checked
+add_executable(tobo_viewtest "tests/viewtest.cpp")
+target_link_libraries(tobo_viewtest PRIVATE tobo_engine)
+
 if(TOBO_BUILD_PLUGIN)
     include("plugin.cmake")
 endif()

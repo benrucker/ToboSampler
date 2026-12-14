@@ -14,7 +14,7 @@ Live has no video window that a plug-in can drive, so the plug-in has a preview 
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
 - Video: the VIDEO dock follows the part of the video the sampler is playing. Several notes can each get a cell of their own (in a grid of the columns and rows you choose), and each new note can flip or turn its video. A sampler's picture can be moved and sized in the frame. The samplers of a Live Set are layered into one picture, and one compositor window shows them all, to place each of them by hand. The opacity of each layer and of the whole picture can be automated. A capture of a pass exports as an MP4 (H.264 + AAC).
-- A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, tooltips on every control, an on-screen keyboard, and a window that can be resized.
+- A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, which zooms in down to single samples, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
 
@@ -73,8 +73,9 @@ To install by hand, copy the whole `Bebo Sampler.vst3` folder: it holds the plug
 - Every control has a tooltip: rest the pointer on it to see what it does.
 - Knobs: drag up or right to raise the value, down or left to lower it. Hold Shift while dragging for fine steps (octave steps on PITCH). The mouse wheel also works, and a double-click resets the value.
 - Right-click a knob to type a value, then press Enter (or click elsewhere). Units are optional (for example `40ms`, `0.1 s`, `-3`, `C4`).
-- Waveform: click to set START and play from there. Ctrl+click sets a loop of one period (one cycle of the waveform) at that point and turns LOOP on. The periods come from the pitch marks found when the sample loads (their count is shown under the waveform). A loop is at least 64 samples long, so a high-pitched sample gets a loop of two or more periods. Sounds without a clear pitch, such as noise or drums, have no reliable marks.
-- Flags: click S to play without moving START. Drag S, L or R to move START, the loop start or the loop end. L and R snap to the nearest pitch mark. A note plays from START and then repeats the loop, so put S on L to hear only the loop.
+- Waveform: drag down to zoom in and up to zoom out, and drag left or right to move along the sample. The place under the pointer stays under it, so point at a hit and drag down until its first samples can be seen (zoomed in all the way, each sample is a dot). The mouse wheel zooms as well, and Shift + wheel or a sideways wheel moves along the sample. While zoomed in, a strip under the waveform shows which part of the sample is on the screen, and it can be dragged. A new sample is shown whole.
+- Double-click the waveform to set START there and play from it; keep the button down to drag START on. Ctrl+click sets a loop of one period (one cycle of the waveform) at that point and turns LOOP on. The periods come from the pitch marks found when the sample loads (their count is shown under the waveform). A loop is at least 64 samples long, so a high-pitched sample gets a loop of two or more periods. Sounds without a clear pitch, such as noise or drums, have no reliable marks.
+- Flags: click S to play without moving START. Drag S, L or R, by the flag or by its line on the waveform, to move START, the loop start or the loop end. The display shows the time while dragging. A flag whose marker is outside the view waits at that end of the view, dimmed; drag it to bring the marker in. Hold a marker at an end of the view and the view moves along. L and R snap to the nearest pitch mark. A note plays from START and then repeats the loop, so put S on L to hear only the loop.
 - Envelope graphs: drag their points. Hold Shift for fine steps, or double-click a point to reset it.
 - The keyboard button shows the on-screen keyboard. The options button holds ANIMATIONS, VIDEO TRACKS and NOTE TURN, and POLY, STEAL, SAME NOTE and ANTI-ALIAS.
 - Resizing the window scales the whole interface. The strip between the panel and the VIDEO dock folds the dock away.
@@ -278,7 +279,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
   - `src/plugin`: the VST3, its window, the panel, the VIDEO dock and the compositor window.
   - `src/video`: the preview, the capture and the export.
   - `tools/make_theme.py`: makes the dark theme from the original's panel during the build.
-  - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos (see [vst3/README.md](vst3/README.md)).
+  - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos; `tobo_viewtest` checks the sample view's zoom and flags (see [vst3/README.md](vst3/README.md)).
   - `fetch_deps.cmd`, `build.cmd`, `install.cmd`: the scripts under [Installation](#installation).
   - `THIRD_PARTY.md`: the libraries in the plug-in and their licences.
 - `ToboSampler.jsfx`, `gfx/`: the original plug-in and its pictures. Bebo Sampler runs this file and makes its theme from these pictures.

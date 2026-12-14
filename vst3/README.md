@@ -46,7 +46,15 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
   (60 seconds if no number is given) to try things by hand.
 - `tobo_headless <ToboSampler.jsfx> <sample file> <out.wav> [more sample files...]`: runs the engine without a window
   and writes what it played.
+- `tobo_viewtest <ToboSampler.jsfx> [folder]`: checks the sample view without a window. It writes a minute of a beat,
+  loads it, moves the pointer as a hand would, and checks the zoom (drag and wheel), the move along the sample, the
+  flags and lines of S, L and R, START put on the first sample of a snare (and that a note then begins with it),
+  and the time a frame takes while dragging. It prints each check and exits with 0 when all of them pass.
+- `tobo_bench <ToboSampler.jsfx> <sample file> [scale=1.0] [keys]`: prints how long a frame of the panel takes (at
+  rest, with a knob turning, with the sample view zoomed and moved) and how long a block of sound takes.
 - `tobo_shot <ToboSampler.jsfx> step...`: draws the panel without a window and writes pictures of it. The steps (a
   size, a file to load, mouse moves, keys, notes, a picture to write) are listed at the top of `tests/shot.cpp`.
 
-Build them with `build.cmd tobo_plugintest Release` (or `tobo_headless`, `tobo_shot`).
+Build them with `build.cmd tobo_plugintest Release` (or `tobo_headless`, `tobo_viewtest`, `tobo_bench`, `tobo_shot`).
+The window-less ones take the JSFX the build made for the plug-in, `build\Release\theme\ToboSampler.jsfx`, or the
+original `ToboSampler.jsfx`.
