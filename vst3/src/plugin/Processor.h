@@ -1,5 +1,5 @@
-// The plugin as the host sees it: an instrument with the sampler's 142 sliders as its parameters, and after them the two
-// opacities of the video side. The sampler itself is the JSFX, running in the engine; this is the glue to the host, plus
+// The plugin as the host sees it: an instrument with the sampler's sliders as its parameters (the first 142, then the two
+// opacities of the video side, then the sliders added since, so that no parameter ever moves). The sampler itself is the JSFX, running in the engine; this is the glue to the host, plus
 // the video side (monitor, capture, export), which lives here and not in the window so that it goes on while the window
 // is closed.
 #pragma once

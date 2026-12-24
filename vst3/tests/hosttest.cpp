@@ -6,7 +6,8 @@
 // It writes 20 seconds of a 440 Hz sine, makes a saved state that holds it (with the Tape engine: a key plays the
 // sine at the key's pitch), gives that state to the plug-in and measures the pitches that come out: one keyboard
 // with no zone; then the zone told by RPN 6, two notes on two member channels, the bend of one, the master channel's
-// bend, pressure and slide, and the note-offs. Exit code 0 when all of it holds.
+// bend, pressure and slide (also with OPTIONS' PRESSURE set, as a host sets a parameter), and the note-offs. Exit
+// code 0 when all of it holds.
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "engine/Engine.h"
@@ -215,6 +216,31 @@ int main(int argc, char **argv)
         check(a[0] < 0.05 * amp && a[1] > 0.7 * amp, "channel 2's note-off ends its note only (%.3f, %.3f)", a[0], a[1]);
         h.off(3, 67); h.blocks(60);
         check(h.level() < 1e-4, "both let go: silence");
+
+        printf("PRESSURE = Volume, set as a host sets a parameter\n");
+        {
+            const juce::Array<juce::AudioProcessorParameter *> &ps = inst->getParameters();
+            // (the host sees the wrapper's MIDI controller parameters after the plug-in's own 146)
+            const bool there = ps.size() >= 146 && ps[142]->getName(64) == "Video Opacity" && ps[143]->getName(64) == "Video Master Opacity"
+                               && ps[144]->getName(64) == "Pressure" && ps[145]->getName(64) == "Slide";
+            check(there, "the two video opacities where they were (parameters 143 and 144), then Pressure and Slide (\"%s\", \"%s\")",
+                  ps.size() > 145 ? ps[144]->getName(64).toRawUTF8() : "", ps.size() > 145 ? ps[145]->getName(64).toRawUTF8() : "");
+            if (there) {
+                h.bend(2, 0); h.blocks(2);                 // (channel 2 was left an octave up)
+                h.on(2, 60, 20); h.on(3, 67, 20); h.blocks(10);
+                const std::vector<double> b = h.listen({k60, k67});
+                h.pressure(2, 127); h.blocks(10);
+                a = h.listen({k60, k67});
+                check(std::fabs(a[0] / b[0] - 1) < 0.05, "Off: a note pressed stays as loud as it was (x%.3f)", a[0] / b[0]);
+                ps[144]->setValue(1.0f / 3); h.blocks(10);
+                a = h.listen({k60, k67});
+                check(std::fabs(a[0] / b[0] - 2) < 0.1 && std::fabs(a[1] / b[1] - 1) < 0.05, "Volume: it is twice as loud (x%.3f), the other note as it was (x%.3f)", a[0] / b[0], a[1] / b[1]);
+                h.pressure(2, 0); h.blocks(10);
+                a = h.listen({k60});
+                check(std::fabs(a[0] / b[0] - 1) < 0.05, "let up: as it was (x%.3f)", a[0] / b[0]);
+                h.off(2, 60); h.off(3, 67); ps[144]->setValue(0); h.blocks(60);
+            }
+        }
 
         printf("the zone taken away (RPN 6 = 0)\n");
         h.cc(1, 100, 6); h.cc(1, 101, 0); h.cc(1, 6, 0); h.blocks(2);

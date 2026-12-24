@@ -177,6 +177,8 @@ slider139:0<-50,50,0.01>-Voice 7 Pan
 slider140:0<-50,50,0.01>-Voice 8 Pan
 slider141:100<0,4000,1>-Vib Rise (ms)
 slider142:0<0,4000,1>-Vib Fall (ms)
+slider143:0<0,3,1{Off,Volume,Cutoff,Vibrato}>-Pressure
+slider144:0<0,3,1{Off,Cutoff,Pan,Grain Scan}>-Slide
 
 @init
 ext_noinit = 1;
@@ -285,14 +287,19 @@ gv_i = 0; loop(NV * 48, GVS[gv_i] = -1; gv_i += 1); memset(GVU, 0, 16);
 // MONO's key order (2026-12-07): per key the order it was pressed in (0 = never) and its velocity, so letting go of the
 // sounding key goes back to the newest key still down (KDOWN says which are down). In the scratch block's free end too.
 MKO = GVO + 16; MKV = MKO + 128; memset(MKO, 0, 256); mk_ser = 0;
-// MPE (see mpe_zone, before handle_midi), in the last 512 of the scratch block. Per channel (16 each): MCB the pitch
+// MPE (see mpe_zone, before handle_midi), in the last 1024 of the scratch block. Per channel (16 each): MCB the pitch
 // bend (-1..1), MRM / MRL the RPN chosen (CC 101 / 100; 127 = none), MRD the last data entry (CC 6), MRT the block it
-// came in. KCH: per key the member channel of its last note-on (-1 = none). Per voice: VCH the member channel whose
-// bend it follows (-1 = none), VMB that bend in semitones (kept when the voice lets go of the channel).
-MCB = SPSC + 65536 - 512; MRM = MCB + 16; MRL = MRM + 16; MRD = MRL + 16; MRT = MRD + 16; KCH = MRT + 16; VCH = KCH + 128; VMB = VCH + NV;
+// came in, MCP the pressure (0..1), MCS the slide (CC 74, 0..1; -1 = none came yet). KCH: per key the member channel
+// of its last note-on (-1 = none). Per voice: VCH the member channel it follows (-1 = none), VMB that channel's bend
+// in semitones, VPR its pressure and VSL its slide (-1 = none), all three kept when the voice lets go of the channel;
+// VPS / VSS: the pressure and the slide as they sound (smoothed).
+MCB = SPSC + 65536 - 1024; MRM = MCB + 16; MRL = MRM + 16; MRD = MRL + 16; MRT = MRD + 16; KCH = MRT + 16; VCH = KCH + 128; VMB = VCH + NV;
+MCP = VMB + NV; MCS = MCP + 16; VPR = MCS + 16; VSL = VPR + NV; VPS = VSL + NV; VSS = VPS + NV;
 // (the zones stay through a new @init, which REAPER runs when it starts playing: they are told once)
-!mpe_ready ? ( mpe_ready = 1; mpe_lo = 0; mpe_hi = 0; mpe_rng = 48; memset(MCB, 0, 16); memset(MRM, 127, 32); memset(MRT, -1, 16); );
+!mpe_ready ? ( mpe_ready = 1; mpe_lo = 0; mpe_hi = 0; mpe_rng = 48; memset(MCB, 0, 16); memset(MRM, 127, 32); memset(MRT, -1, 16);
+               memset(MCP, 0, 16); memset(MCS, -1, 16); mpe_gpr = 0; mpe_gsl = -1; );
 memset(KCH, -1, 128); memset(VCH, -1, NV); memset(VMB, 0, NV); mpe_vch = -1; mpe_och = -1;
+memset(VPR, 0, NV); memset(VSL, -1, NV); memset(VPS, 0, NV); memset(VSS, 0, NV);
 SPV0 = SPSC + 65536; SPVS = 8192; SPT0 = SPV0 + NV * SPVS; SPTS = 2056;
 SPQ0 = SPT0 + NV * SPTS; SPQS = 8192;   // (per voice: the last frame's spectrum, the next frame's phase reference)
 BIG0 = SPQ0 + NV * SPQS;
@@ -926,6 +933,8 @@ G_NKN = 94; g_prow0 = 0; g_plast = -1;
 g_prm(145, 1035, 19, 0, 32, 1, 0, 0, 2);
 // the options' lower half (mock6, 2026-12-05): POLY, STEAL, SAME NOTE, ANTI-ALIAS (Serum 2 User Guide p.216-217)
 g_prm(146, 108, 7, 1, 32, 1, 0, 8, 2);   g_prm(147, 109, 7, 0, 4, 1, 0, 0, 2);   g_prm(148, 110, 7, 0, 2, 1, 0, 0, 2);   g_prm(149, 124, 7, 0, 1, 1, 0, 1, 1);
+// the options' MPE rows (2026-12-24): PRESSURE, SLIDE
+g_prm(150, 143, 7, 0, 3, 1, 0, 0, 2);   g_prm(151, 144, 7, 0, 3, 1, 0, 0, 2);
 // (the slot's TABLE: number buttons on the TABLE view, 2026-12-04 the user; param 145 stays for the host)
 
 // a control that does nothing at the moment (rule: 1 loop off, 2 neither flatten nor formant, 3 arp off, 4 grain off,
@@ -983,6 +992,8 @@ function g_wname(s) ( s == 1 ? "Welch" : s == 2 ? "Gaussian" : s == 3 ? "Blackma
   : s == 6 ? "Triangle" : s == 7 ? "Trapezoid" : s == 8 ? "ExpDec" : s == 9 ? "Exp Dec Rev" : "Hann"; );
 // the name of a menu's value (GUI v2)
 function g_enum(prm, i) (
+  prm == 150 ? strcpy(#g_en, i == 0 ? "Off" : i == 1 ? "Volume" : i == 2 ? "Cutoff" : "Vibrato")
+  : prm == 151 ? strcpy(#g_en, i == 0 ? "Off" : i == 1 ? "Cutoff" : i == 2 ? "Pan" : "Grain Scan") :
   prm == 147 ? strcpy(#g_en, i == 0 ? "Newest" : i == 1 ? "Oldest" : i == 2 ? "Highest" : i == 3 ? "Lowest" : "Velocity")
   : prm == 148 ? strcpy(#g_en, i == 0 ? "Off" : i == 1 ? "On" : "Sustain") :
   prm == 58 ? strcpy(#g_en, i == 0 ? "Moog 4-pole" : i == 1 ? "Ladder 2-pole" : i == 2 ? "Steiner" : i == 3 ? "Pillow" : i == 4 ? "Rect"
@@ -2609,6 +2620,7 @@ function read_params() (
   vr_pholdN = floor(max(0, slider119) * 0.001 * srate + 0.5);
   vr_pi1 = 1 / max(1, p_patt * 0.001 * srate); vr_pi2 = 1 / max(1, p_pdec * 0.001 * srate); vr_pi4 = 1 / max(1, p_prel * 0.001 * srate);
   p_poly = clamp(floor(slider108 + 0.5), 1, 32); p_steal = floor(slider109 + 0.5); p_same = floor(slider110 + 0.5); uni_fnote = slider111 < 0.5;
+  p_mpress = floor(slider143 + 0.5); p_mslide = floor(slider144 + 0.5); mpe_fx = p_mpress || p_mslide;   // (OPTIONS' PRESSURE and SLIDE: see mpe_voice)
   p_glen = clamp(slider38, 0, 1); p_glmode = floor(slider39 + 0.5); p_glkt = slider97 > 0.5; p_glxf = clamp(slider98 / 100, 0, 1);
   gv_dens = p_gdens; gv_len = p_glen; gv_wamt = p_gwamt; gv_scan = p_gscan; gv_ktf = 1;
   p_gwamt = clamp(slider40 / 100, 0, 1); p_gwskew = clamp(slider41 / 100, -1, 1); p_gwshape = clamp(floor(slider42 + 0.5), 0, 9);
@@ -2727,10 +2739,18 @@ function vturn_next(s, note) local(o, t) (
   : o = 0;
   VTO[s] = o;
 );
+// ---- MPE: a voice and its note's channel (mpe_vch: the member channel of the note that starts it, -1 = none)
+// the slide a voice has: its own, or everyone's (CC 74 on a channel that is no member's, mpe_gsl), or none: the place
+// that changes nothing (the middle for Pan, the bottom for the others)
+function mpe_slide_now(vi) ( VSL[vi] >= 0 ? VSL[vi] : mpe_gsl >= 0 ? mpe_gsl : p_mslide == 2 ? 0.5 : 0; );
+function mpe_attach(vi) (
+  VCH[vi] = mpe_vch; VMB[vi] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0;
+  VPR[vi] = mpe_vch >= 0 ? MCP[mpe_vch] : 0; VSL[vi] = mpe_vch >= 0 ? MCS[mpe_vch] : -1;
+);
 function voice_start(vi, note, vel, glideFrom) local(v, N, sn, g, semis0) (
   v = vbase(vi);
   v[F_NOTE] = note;
-  VCH[vi] = mpe_vch; VMB[vi] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0;   // (MPE: the note's own bend, from its first sample)
+  mpe_attach(vi); VPS[vi] = max(VPR[vi], mpe_gpr); VSS[vi] = mpe_slide_now(vi);   // (MPE: the note's own bend, pressure and slide, from its first sample)
   serial_ctr += 1; v[F_SERIAL] = serial_ctr;
   uni_k > 0 ? v[F_VSLOT] = uni_slot0 : vslot_assign(vi);
   uni_k == 0 ? ( vpan_cur = vpan_ctr; vpan_ctr = (vpan_ctr + 1) % 8; );
@@ -3427,6 +3447,7 @@ function block_consts() local(lsn) (
   vr_vibDelay = p_vibDelay * 0.001 * srate; vr_vibFade = max(1, p_vibRise / 1000 * srate);   // (100 / 1000 = 0.1 exactly: as before)
   vr_vibFall = p_vibFall / 1000 * srate;
   vr_bendTarget = f32(bend_norm * p_bendRange);
+  vr_mpeCoef = 1 - exp(-1 / (0.010 * srate));   // (pressure and slide come in 127 steps: smoothed over 10 ms)
 );
 function voice_begin(vi) local(v, useLp, q, g, pos0) (
   v = vbase(vi);
@@ -3640,9 +3661,20 @@ function gr_tick(vi, r, k) local(v, N, lpA, living, gs, i, hop, nj, j, o) (
   v[F_SDONE] && living <= 0 ? 0 : ( v[F_A] += gv_scan * (p_gkey ? r : 1) * k; 1; );
 );
 
+// ---- MPE: what a note's pressure and slide move (OPTIONS' PRESSURE and SLIDE), through the LFOs' own ways in.
+// PRESSURE: Volume up to twice the level (+6 dB), Cutoff up to 3 octaves, Vibrato up to 50 cents (in voice_tick).
+// SLIDE: Cutoff up to 3 octaves, Pan from left to right (the middle: the voice's own pan), Grain Scan up to +100 %.
+// A voice's pressure: its channel's (MPE), its key's (poly aftertouch) or everyone's (channel aftertouch, mpe_gpr).
+function mpe_voice(vi) local(t) (
+  t = max(VPR[vi], mpe_gpr); VPS[vi] += (t - VPS[vi]) * vr_mpeCoef;
+  t = mpe_slide_now(vi); VSS[vi] += (t - VSS[vi]) * vr_mpeCoef;
+  p_mpress == 1 ? lfo_vol *= 1 + VPS[vi] : p_mpress == 2 ? lfo_cut += 3 * VPS[vi];
+  p_mslide == 1 ? lfo_cut += 3 * VSS[vi] : p_mslide == 2 ? lfo_pan += 2 * VSS[vi] - 1 : p_mslide == 3 ? lfo_gscan += VSS[vi];
+);
+
 // one anti-aliased read at pos with level lv (two dot products of adjacent phases, interpolated); near the ends: readS
 // one host sample of voice vi -> adds to out_l / out_r
-function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA, w2, p2, nl, nr, ff, living, gi, gs, ag, sp, w, sl, sR, tl, tr, wC, amp, dead, k, ld, ps_ws, ps_d, bt) (
+function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA, w2, p2, nl, nr, ff, living, gi, gs, ag, sp, w, sl, sR, tl, tr, wC, amp, dead, k, ld, ps_ws, ps_d, bt, pv) (
   v = vbase(vi);
   N = src_n; k = vr_k; dead = 0;
   // the C++ voice smooths the bend in 32-bit floats; it settles some float steps away from the target, and that
@@ -3666,6 +3698,11 @@ function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA,
   );
   v[F_VIBT] += 1;
   lfo_on ? lfo_voice(v) : ( lfo_pitch = lfo_cut = lfo_res = lfo_morph = lfo_pan = lfo_gscan = lfo_gdens = lfo_glen = lfo_gwin = lfo_lpos = 0; lfo_vol = 1; );
+  // OPTIONS' PRESSURE and SLIDE. PRESSURE = Vibrato: up to 50 cents at VIB's RATE, on top of VIB's own (whose clock it
+  // turns itself when VIB's DEPTH is 0)
+  mpe_fx ? ( mpe_voice(vi);
+    p_mpress == 3 ? ( pv = 0.5 * VPS[vi]; pv > 0 ? ( vr_vibDepth > 0 ? 0 : ( v[F_LFO] += vr_vibInc; v[F_LFO] >= 1 ? v[F_LFO] -= floor(v[F_LFO]); ); vib += pv * sin(2 * PI * v[F_LFO]); ); );
+  );
   // LFO Loop Position: the window moves (kept inside the sample) and the voice's read positions move with it, so the
   // voice keeps its place in the loop and plays another part of the sample (Serum 2's wavetable position)
   lp_s0 != lp_s || lfo_lpos != 0 || v[F_LOFS] != 0 ? (
@@ -3931,7 +3968,7 @@ function note_on(note, vel) local(glideFrom, i, v, slot, best, bestG, g, nu, hel
       // mono LEGATO (Serum 2): the held note takes the new pitch; its envelopes and LFOs go on
       g = held >= 0 ? voice_pitch(vbase(held)) : 0;
       i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_ULEAD] == held ? ( v[F_NOTE] = note; glide_set(v, p_glide > 0.5 ? f32(g - note) : 0);
-        VCH[i] = mpe_vch; VMB[i] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0; ); i += 1);   // (MPE: and the new key's bend)
+        mpe_attach(i); ); i += 1);   // (MPE: and the new key's bend, pressure and slide)
       last_voice = held; last_note = note; has_last = 1;
       nu = -1;   // (no new voices)
     );
@@ -4470,7 +4507,7 @@ function mpe_zone(up, n) local(lo, hi) (
   up ? ( hi = n; lo = max(0, min(lo, 14 - n)); ) : ( lo = n; hi = max(0, min(hi, 14 - n)); );
   // (told again as it is, nothing happens; changed, the notes go on at the pitch they have and every channel's bend
   // starts from the middle)
-  lo != mpe_lo || hi != mpe_hi ? ( mpe_lo = lo; mpe_hi = hi; memset(VCH, -1, NV); memset(MCB, 0, 16); );
+  lo != mpe_lo || hi != mpe_hi ? ( mpe_lo = lo; mpe_hi = hi; memset(VCH, -1, NV); memset(MCB, 0, 16); memset(MCP, 0, 16); memset(MCS, -1, 16); mpe_gpr = 0; mpe_gsl = -1; );
 );
 // the bend of a member channel: its note's (all its unison voices'). A note in its first millisecond starts from it:
 // the bend a host sends with a note-on may come just after it.
@@ -4478,6 +4515,10 @@ function mpe_bend(ch, x) local(i, v) (
   MCB[ch] = x;
   i = 0; loop(NV, VCH[i] == ch ? ( VMB[i] = x * mpe_rng; v = vbase(i); v[F_VIBT] < 0.001 * srate ? v[F_BEND] = f32(vr_bendTarget + VMB[i]); ); i += 1);
 );
+// the pressure and the slide of a member channel: its note's; poly aftertouch: its key's
+function mpe_press(ch, x) local(i) ( MCP[ch] = x; i = 0; loop(NV, VCH[i] == ch ? VPR[i] = x; i += 1); );
+function mpe_slide(ch, x) local(i) ( MCS[ch] = x; i = 0; loop(NV, VCH[i] == ch ? VSL[i] = x; i += 1); );
+function mpe_key_press(note, x) local(i, v) ( i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_GATED] && v[F_NOTE] == note ? VPR[i] = x; i += 1); );
 // a new note on a member channel: what still sounds of the last one keeps the bend it has
 function mpe_take(ch) local(i) ( i = 0; loop(NV, VCH[i] == ch ? VCH[i] = -1; i += 1); );
 // a note of a member channel let go: its release keeps the bend it has (controllers put the bend back to the middle
@@ -4553,15 +4594,19 @@ function handle_midi(m1, m2, m3) local(st, ch, mem, i, v) (
   st == 0x90 && m3 > 0 ? ( mem ? mpe_take(ch); KDOWN[m2] = 1; KCH[m2] = mem ? ch : -1; mpe_vch = KCH[m2]; key_on(m2, m3 / 127); mpe_vch = -1; )
   : st == 0x80 || (st == 0x90 && m3 == 0) ? ( KDOWN[m2] = 0; mpe_och = mem ? ch : -1; key_off(m2); mpe_och = -1; mem ? mpe_let(m2, ch); )
   : st == 0xE0 ? ( mem ? mpe_bend(ch, (m2 + m3 * 128 - 8192) / 8192) : bend_norm = f32((m2 + m3 * 128 - 8192) / 8192); )
+  // pressure and slide (CC 74): a member channel's are its note's, another channel's are everyone's (what they move:
+  // OPTIONS' PRESSURE and SLIDE, mpe_voice)
+  : st == 0xD0 ? ( mem ? mpe_press(ch, m2 / 127) : mpe_gpr = m2 / 127; )
+  : st == 0xA0 ? mpe_key_press(m2, m3 / 127)
   : st == 0xB0 ? (
     m2 == 64 && p_arp ? arp_pedal_set(m3 >= 64)
     : m2 == 64 ? (
       pedal_down = m3 >= 64;
       !pedal_down ? ( i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_PEDAL] ? voice_release(v); i += 1); );
     ) : m2 == 123 ? ( arp_clear(); all_voices(0); ) : m2 == 120 ? ( arp_clear(); all_voices(1); )
+    : m2 == 74 ? ( mem ? mpe_slide(ch, m3 / 127) : mpe_gsl = m3 / 127; )
     : mpe_cc(ch, m2, m3);
   );
-  // (a member channel's pressure, 0xD0, and slide, CC 74, are taken and change nothing)
 );
 
 
@@ -4617,7 +4662,7 @@ function g_capm() local(i, hit, w, h, x, y, r, g, b, t0, t1, any, sr, sg, sb, sa
 // Texts are drawn in the second pass only, straight onto the window at its own scale (GDI text drawn at double size
 // and shrunk comes out thin and grey); in that pass every other drawing goes to a dummy image.
 function g_text(str, x, y, w, h, just) (
-  g_pass == 1 && !(g_pop && !g_in_pop && x < 664 && x + w > 464 && y < 394 + G_POPH && y + h > 394)
+  g_pass == 1 && !(g_pop && !g_in_pop && x < 664 && x + w > 464 && y < G_POPY + G_POPH && y + h > G_POPY)
     && !(g_emenu && !g_in_em && x < G_EMX + G_EMW && x + w > G_EMX && y < G_EMY + G_EMH && y + h > G_EMY)
     && !(g_mopen > 0 && !g_in_em && x < g_mlx + g_mlw && x + w > g_mlx && y < g_mly + g_mlh && y + h > g_mly) ? (
     gfx_dest = -1;
@@ -5532,7 +5577,7 @@ function g_noteat(x, y) local(n, hit) (
 
 // ---- options popover ----
 // the VIDEO TRACKS stepper: [-] at bx, the number, [+] at bx + 52 (base units; row y = py + 64)
-function g_step_geo() ( g_stx = 642 + 22 - 200 + 200 - 22.5 - 94; g_sty = 366 + 24 + 4 + 64; );
+function g_step_geo() ( g_stx = 642 + 22 - 200 + 200 - 22.5 - 94; g_sty = G_POPY + 64; );
 function g_draw_stepbtn(x, y, plus, on, pressed) local(cx, cy, ink) (
   g_plate(x + 0.75, y + 0.75, 22 - 1.5, 22 - 1.5, pressed && on ? C_TINT : on ? C_PLATE : C_DISFACE, on ? C_FRAME : C_DIS);
   ink = on ? C_INK : C_DIS; g_col(ink); cx = x + 11; cy = y + 11;
@@ -5543,7 +5588,7 @@ function g_draw_stepbtn(x, y, plus, on, pressed) local(cx, cy, ink) (
   : gfx_triangle(SX(cx - 2.5), SY(cy - 4.5), SX(cx - 2.5), SY(cy + 4.5), SX(cx + 3), SY(cy));
 );
 // the NOTE TURN row: [<] at tnx, the setting's name (50 wide), [>] at tnx + 72 (row y = py + 92)
-function g_turn_geo() ( g_tnx = 642 + 22 - 22.5 - 94; g_tny = 366 + 24 + 4 + 92; );
+function g_turn_geo() ( g_tnx = 642 + 22 - 22.5 - 94; g_tny = G_POPY + 92; );
 function g_tname(t) ( t == 1 ? "FLIP" : t == 2 ? "RIGHT" : t == 3 ? "LEFT" : "OFF"; );
 function g_set_turn(t) (
   slider130 = t; slider_automate(slider130); sliderchange(slider130); slider_automate(slider130, 1);
@@ -5605,7 +5650,7 @@ function g_draw_emenu() local(i, e, y) (
 );
 function g_draw_popover() local(px, py, t, trx) (
   g_in_pop = 1;
-  px = 642 + 22 - 200; py = 366 + 24 + 4;
+  px = 642 + 22 - 200; py = G_POPY;
   g_plate(px + 0.75, py + 0.75, 200 - 1.5, G_POPH - 1.5, C_PLATE, C_FRAME);
   g_tag("OPTIONS", px + 8, py + 8);
   t = clamp(g_animsw, 0, 1); trx = px + 200 - 22.5 - 30;
@@ -5636,6 +5681,11 @@ function g_draw_popover() local(px, py, t, trx) (
   g_col(t ? C_ONC : C_PLATE); g_fillrr(SX(trx + 0.75), SY(py + 205 + 0.75), SL(28.5), SL(14.5), SL(7.25));
   g_col(t ? C_ONINK : C_INK); gfx_circle(SX(trx + 8 + 14 * t), SY(py + 213), SL(4.5), 1, 1);
   g_col(C_INK); g_font(11, 0); g_text("ANTI-ALIAS", px + 12, py + 202, trx - 18 - px, 22, 2);
+  // MPE: what a note's pressure and slide move (their menus: g_draw_menus)
+  g_pass == 0 ? ( g_col(C_FRAME); gfx_rect(SX(px + 12), SY(py + 232) - SL(0.5), SL(200 - 24), max(1, SL(1)), 1); );
+  g_col(C_INK); g_font(11, 0);
+  g_text("PRESSURE", px + 12, py + 238, g_stx - 6 - px - 12, 22, 2);
+  g_text("SLIDE", px + 12, py + 264, g_stx - 6 - px - 12, 22, 2);
   g_in_pop = 0;
 );
 
@@ -5674,6 +5724,8 @@ function g_draw_display() local(h) (
   : g_tiph == 612 || (g_pop && g_mopen == 20) ? sprintf(#g_disp, "STEAL = %s", g_enum(147, floor(slider109 + 0.5)))
   : g_tiph == 613 || (g_pop && g_mopen == 21) ? sprintf(#g_disp, "SAME NOTE = %s", g_enum(148, floor(slider110 + 0.5)))
   : g_tiph == 614 ? strcpy(#g_disp, slider124 > 0.5 ? "ANTI-ALIAS = ON" : "ANTI-ALIAS = OFF")
+  : g_tiph == 615 || (g_pop && g_mopen == 22) ? sprintf(#g_disp, "PRESSURE = %s", g_enum(150, floor(slider143 + 0.5)))
+  : g_tiph == 616 || (g_pop && g_mopen == 23) ? sprintf(#g_disp, "SLIDE = %s", g_enum(151, floor(slider144 + 0.5)))
   : h >= 100 && h < 200 ? ( sprintf(#g_disp, "%s = %s", G_KN[(h - 100) * 16 + 9], g_vtext(G_KN[(h - 100) * 16 + 3], g_get(G_KN[(h - 100) * 16 + 3]))); )
   : h >= 200 && h < 300 ? ( sprintf(#g_disp, "%s = %s", G_SW[(h - 200) * 12 + 4], g_swon(G_SW[(h - 200) * 12 + 2]) ? "ON" : "OFF"); )
   : h >= 300 && h < 305 ? strcpy(#g_disp, h == 300 ? "OPEN SAMPLE" : h == 301 ? "AUTO ROOT" : h == 302 ? "KEYBOARD" : h == 303 ? "OPTIONS" : "MOD PAGE")
@@ -5767,6 +5819,8 @@ Click: use and edit it")
   : h == 612 ? strcpy(#g_tip, "STEAL: Which note goes when a new one needs room (released notes go first)")
   : h == 613 ? strcpy(#g_tip, "SAME NOTE: A key already sounding gives way to itself (On), or only while the pedal holds it (Sustain)")
   : h == 614 ? strcpy(#g_tip, "ANTI-ALIAS: Filters the sample as it plays higher, so high notes do not alias")
+  : h == 615 ? strcpy(#g_tip, "PRESSURE: What a note's pressure moves (MPE pressure or aftertouch)\nVolume: up to +6 dB   Cutoff: up to 3 octaves (needs FILTER on)   Vibrato: up to 50 cents")
+  : h == 616 ? strcpy(#g_tip, "SLIDE: What a note's slide moves (MPE slide, CC 74)\nCutoff: up to 3 octaves (needs FILTER on)   Pan: left to right   Grain Scan: up to +100 % (needs the GRAIN engine)")
   : h == 602 ? strcpy(#g_tip, "VIDEO TRACKS: How many notes at once get a video track of their own\nNeeds the action ToboSampler_video_sync.lua running")
   : h == 603 ? strcpy(#g_tip, "NOTE TURN: Each new note mirrors (FLIP) or turns its video 90 degrees (RIGHT, LEFT; cropped to fill)\nNeeds the action ToboSampler_video_sync.lua running")
   : h == 401 ? strcpy(#g_tip, "S: Start\nPress to play without moving START; drag the flag or its line to move START")
@@ -6396,7 +6450,7 @@ function g_ov_hit(x, y) local(h) (
 
 // ---- menus (a box showing the value; a click opens the list below it) ----
 // G_MN: 16 x 6 (x, y, w, param, view (-1: the page), dark)
-G_MN = G_TMP2 + 600; G_NMN = 0; G_POPH = 234;   // (G_POPH: the options' height, 394 .. 628)
+G_MN = G_TMP2 + 600; G_NMN = 0; G_POPH = 296; G_POPY = 628 - G_POPH;   // (the options' height and top: 332 .. 628. 234 high from 394, under the buttons, until PRESSURE and SLIDE came, 2026-12-24)
 function g_menu(x, y, w, prm, view, dark) local(b) ( b = G_MN + G_NMN * 6; b[0] = x; b[1] = y; b[2] = w; b[3] = prm; b[4] = view; b[5] = dark; G_NMN += 1; );
 function g_mshown(j) local(b) ( b = G_MN + j * 6; b[4] == -2 ? g_pop : b[4] < 0 ? !g_page : g_ov == b[4] && (b[4] >= 8 ? g_page : !g_page); );
 // a view is on the screen (views 1..6 on the first page, 8 GRAIN on the MOD page)
@@ -6587,12 +6641,14 @@ g_menu(43, 194, 80, 136, 9, 1); g_menu(183, 165, 84, 111, 9, 1); g_menu(363, 194
 // the pattern editor's menus (16 .. 19): MODE, TIME, STEP MODE, WRAP
 g_menu(33, 166, 116, 138, 10, 1); g_menu(163, 166, 116, 139, 10, 1); g_menu(33, 216, 116, 140, 10, 1); g_menu(163, 216, 116, 141, 10, 1);
 // the options' menus (20, 21 in g_mopen; hits 919, 920): STEAL, SAME NOTE (view -2: in the options; x = the steppers' x, as wide as a stepper row)
-g_menu(642 + 22 - 22.5 - 94, 394 + 151, 94, 147, -2, 0); g_menu(642 + 22 - 22.5 - 94, 394 + 177, 94, 148, -2, 0);
+g_menu(642 + 22 - 22.5 - 94, G_POPY + 151, 94, 147, -2, 0); g_menu(642 + 22 - 22.5 - 94, G_POPY + 177, 94, 148, -2, 0);
+// and PRESSURE, SLIDE (22, 23 in g_mopen; hits 921, 922)
+g_menu(642 + 22 - 22.5 - 94, G_POPY + 239, 94, 150, -2, 0); g_menu(642 + 22 - 22.5 - 94, G_POPY + 265, 94, 151, -2, 0);
 
 function g_under(x, y) local(h, k, b) (
   h = 0;
   g_pop ? h = g_menu_hit(x, y);   // (its STEAL / SAME NOTE menus and their open list first)
-  !h && g_pop && x >= 464 && x < 664 && y >= 394 && y < 394 + G_POPH ? h = 600;
+  !h && g_pop && x >= 464 && x < 664 && y >= G_POPY && y < G_POPY + G_POPH ? h = 600;
   !h && g_emenu && x >= G_EMX && x < G_EMX + G_EMW && y >= G_EMY && y < G_EMY + G_EMH ? h = 621 + clamp(floor((y - G_EMY - 4) / G_EMIH), 0, 4);
   !h && !g_page && x >= G_ETX && x < G_ETX + g_etag_w() && y >= G_ETY && y < G_ETY + 20 ? h = 619;
   !h ? h = g_v2_hit(x, y);
@@ -7051,7 +7107,7 @@ g_downL || g_downR ? (
   : g_downL && (g_h == 619 || (g_h >= 621 && g_h <= 625) || (g_h >= 630 && g_h <= 632) || g_h == 636 || g_h == 637) ? ( g_press = g_h; )
   : g_downL && g_h >= 300 && g_h < 305 ? ( g_press = g_h; )
   : g_downL && g_h == 600 ? (
-    g_my >= 394 + 36 && g_my < 394 + 58 ? ( g_anim_off = !g_anim_off; g_notify(g_anim_off ? "ANIMATIONS = OFF" : "ANIMATIONS = ON"); );
+    g_my >= G_POPY + 36 && g_my < G_POPY + 58 ? ( g_anim_off = !g_anim_off; g_notify(g_anim_off ? "ANIMATIONS = OFF" : "ANIMATIONS = ON"); );
     // VIDEO TRACKS: [-] / [+] (held down: shown pressed until the button is let go)
     g_step_geo();
     g_my >= g_sty && g_my < g_sty + 22 ? (
@@ -7065,11 +7121,11 @@ g_downL || g_downR ? (
       : g_mx >= g_tnx + 72 && g_mx < g_tnx + 94 ? ( g_set_turn((floor(slider130 + 0.5) + 1) % 4); g_press = 607; );
     );
     // POLY: [-] / [+] (1 .. 32); ANTI-ALIAS: the switch's row
-    g_my >= 394 + 124 && g_my < 394 + 146 ? (
+    g_my >= G_POPY + 124 && g_my < G_POPY + 146 ? (
       g_mx >= g_stx && g_mx < g_stx + 22 ? ( g_set(146, max(1, floor(slider108 + 0.5) - 1), 0); g_end(146); g_press = 608; sprintf(#g_m, "POLY = %d", floor(slider108 + 0.5)); g_notify(#g_m); )
       : g_mx >= g_stx + 72 && g_mx < g_stx + 94 ? ( g_set(146, min(32, floor(slider108 + 0.5) + 1), 0); g_end(146); g_press = 609; sprintf(#g_m, "POLY = %d", floor(slider108 + 0.5)); g_notify(#g_m); );
     );
-    g_my >= 394 + 202 && g_my < 394 + 224 ? ( g_set(149, slider124 > 0.5 ? 0 : 1, 0); g_end(149); g_notify(slider124 > 0.5 ? "ANTI-ALIAS = ON" : "ANTI-ALIAS = OFF"); );
+    g_my >= G_POPY + 202 && g_my < G_POPY + 224 ? ( g_set(149, slider124 > 0.5 ? 0 : 1, 0); g_end(149); g_notify(slider124 > 0.5 ? "ANTI-ALIAS = ON" : "ANTI-ALIAS = OFF"); );
   )
   : g_downL && g_h >= 400 && g_h < 500 ? (
     !smp_ok ? ( gmem[99] = inst_id; gmem[80] += 1; g_open_asked = g_now; )
@@ -7419,9 +7475,10 @@ g_draw_mlist();
 g_pass = 0; gfx_dest = -1;
 
 // ---- tooltip after 0.6 s on the same thing ----
-g_tiph = g_hover == 600 ? ( g_step_geo(); g_turn_geo(); g_my >= 394 + 36 && g_my < 394 + 58 ? 601 : g_my >= g_sty && g_my < g_sty + 22 ? 602 : g_my >= g_tny && g_my < g_tny + 22 ? 603
-  : g_my >= 394 + 124 && g_my < 394 + 146 ? 611 : g_my >= 394 + 150 && g_my < 394 + 172 ? 612 : g_my >= 394 + 176 && g_my < 394 + 198 ? 613 : g_my >= 394 + 202 && g_my < 394 + 224 ? 614 : 0 )
-  : g_pop && g_hover == 919 ? 612 : g_pop && g_hover == 920 ? 613 : g_hover;
+g_tiph = g_hover == 600 ? ( g_step_geo(); g_turn_geo(); g_my >= G_POPY + 36 && g_my < G_POPY + 58 ? 601 : g_my >= g_sty && g_my < g_sty + 22 ? 602 : g_my >= g_tny && g_my < g_tny + 22 ? 603
+  : g_my >= G_POPY + 124 && g_my < G_POPY + 146 ? 611 : g_my >= G_POPY + 150 && g_my < G_POPY + 172 ? 612 : g_my >= G_POPY + 176 && g_my < G_POPY + 198 ? 613 : g_my >= G_POPY + 202 && g_my < G_POPY + 224 ? 614
+  : g_my >= G_POPY + 238 && g_my < G_POPY + 260 ? 615 : g_my >= G_POPY + 264 && g_my < G_POPY + 286 ? 616 : 0 )
+  : g_pop && g_hover == 919 ? 612 : g_pop && g_hover == 920 ? 613 : g_pop && g_hover == 921 ? 615 : g_pop && g_hover == 922 ? 616 : g_hover;
 g_tiph != g_tiph_seen ? ( g_tiph_seen = g_tiph; g_hover_t = g_now; );
 !g_press && g_tiph > 0 && g_tiph != 400 && g_tiph != 500 && !(g_pop && g_tiph == 303) && !g_tip_block && g_now - g_hover_t > 0.6 && !g_downL ? (
   !g_notips && g_tip_text(g_tiph) ? ( g_tip_on = 1; g_draw_tip(mouse_x, mouse_y); );

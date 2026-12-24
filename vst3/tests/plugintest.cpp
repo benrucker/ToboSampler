@@ -260,7 +260,7 @@ static int testBody(const juce::String &media, const juce::String &second, const
     std::unique_ptr<ToboProcessor> proc;
     onMsg([&] { proc.reset(new ToboProcessor()); });
     check(proc->loadError().isEmpty(), "the sampler starts " + proc->loadError());
-    check(proc->getParameters().size() == 144, "144 parameters (the 142 sliders and the two video opacities): " + juce::String(proc->getParameters().size()));
+    check(proc->getParameters().size() == 146, "146 parameters (the 144 sliders and the two video opacities): " + juce::String(proc->getParameters().size()));
     if (!proc->engine().isLoaded())
         return 1;
 

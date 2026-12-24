@@ -44,6 +44,10 @@ off Live sends every note on channel 1, so in Live a note on another channel als
 set in `Processor.cpp`), in case the RPN did not come. A VST3 has no way to tell Live that it plays MPE: the user
 turns MPE Mode on.
 
+A note's pressure and slide move what OPTIONS' PRESSURE and SLIDE say (sliders 143 and 144; `mpe_voice`), through the
+ways in the LFOs have. Those two sliders are the plug-in's last two parameters, after the video opacities, so that
+every parameter a project knows keeps its place (`Processor.cpp`).
+
 ## Tests
 
 - `tobo_plugintest <media file> <output folder> [fast | hold [seconds]] [second=<media file>]`: opens the plug-in's
@@ -62,7 +66,8 @@ turns MPE Mode on.
 - `tobo_mpetest <ToboSampler.jsfx> [folder] [ref=<a ToboSampler.jsfx from before MPE>]`: plays the sampler the MIDI an
   MPE host sends and measures the pitches that come out. It writes a sine, loads it, and checks the zone (RPN 6, in
   the order a VST3 host may send it too), that a member channel's pitch bend moves its own note only, the master
-  channel's bend, pressure and slide, the note-offs, a channel's next note, MONO, and that nothing hangs. With
+  channel's bend, pressure and slide (Off, and each setting of PRESSURE and SLIDE in the options, measured by level,
+  filter, pitch, side and grain scan), the note-offs, a channel's next note, MONO, and that nothing hangs. With
   `ref=`, plain playing on one channel is compared sample for sample with the JSFX given.
 - `tobo_hosttest <Bebo Sampler.vst3> [folder]`: loads the built bundle in JUCE's VST3 host and plays it MPE, the way
   a host hands it to a VST3 (a note with its channel; pitch bend, pressure and controllers as parameters).

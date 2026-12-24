@@ -77,12 +77,12 @@ To install by hand, copy the whole `Bebo Sampler.vst3` folder: it holds the plug
 - Double-click the waveform to set START there and play from it; keep the button down to drag START on. Ctrl+click sets a loop of one period (one cycle of the waveform) at that point and turns LOOP on. The periods come from the pitch marks found when the sample loads (their count is shown under the waveform). A loop is at least 64 samples long, so a high-pitched sample gets a loop of two or more periods. Sounds without a clear pitch, such as noise or drums, have no reliable marks.
 - Flags: click S to play without moving START. Drag S, L or R, by the flag or by its line on the waveform, to move START, the loop start or the loop end. The display shows the time while dragging. A flag whose marker is outside the view waits at that end of the view, dimmed; drag it to bring the marker in. Hold a marker at an end of the view and the view moves along. L and R snap to the nearest pitch mark. A note plays from START and then repeats the loop, so put S on L to hear only the loop.
 - Envelope graphs: drag their points. Hold Shift for fine steps, or double-click a point to reset it.
-- The keyboard button shows the on-screen keyboard. The options button holds ANIMATIONS, VIDEO TRACKS and NOTE TURN, and POLY, STEAL, SAME NOTE and ANTI-ALIAS.
+- The keyboard button shows the on-screen keyboard. The options button holds ANIMATIONS, VIDEO TRACKS and NOTE TURN, POLY, STEAL, SAME NOTE and ANTI-ALIAS, and PRESSURE and SLIDE (see [MPE](#mpe)).
 - Resizing the window scales the whole interface. The strip between the panel and the VIDEO dock folds the dock away.
 
 The plug-in takes keys only while you type a value (and Esc, to close its options). All other keys go to Live, so Space still starts and stops playback while the plug-in window has the focus.
 
-All 144 parameters can be automated: the sampler's 142, and the two video opacities (Video Opacity and Video Master Opacity, see [Stack](#stack)). Live does not list this many parameters on the device by itself: click Configure on the device, then touch a control in the plug-in window to add it.
+All 146 parameters can be automated: the sampler's 144, and the two video opacities (Video Opacity and Video Master Opacity, see [Stack](#stack)). Live does not list this many parameters on the device by itself: click Configure on the device, then touch a control in the plug-in window to add it.
 
 ## Engines
 
@@ -101,7 +101,7 @@ The menu above the engine panel chooses how the sample is played.
 - LFO 1 and LFO 2: each one moves a target (pitch, volume, pan, cutoff, resonance, morph, the grain controls or the loop position), free or in time with the song, with a delay and a rise.
 - UNISON: up to 16 voices a note, with detune, stacking in octaves and fifths, width and blend.
 - PLAY: bend range, glide and mono. In mono, letting go of the key that is playing goes back to the most recent key still held, as on a mono synth.
-- In the options: POLY (up to 32 notes at once), STEAL (which note gives way), SAME NOTE and ANTI-ALIAS.
+- In the options: POLY (up to 32 notes at once), STEAL (which note gives way), SAME NOTE and ANTI-ALIAS, and what a note's pressure and slide do (PRESSURE and SLIDE, see [MPE](#mpe)).
 
 ## MPE
 
@@ -110,7 +110,11 @@ Bebo Sampler plays MPE (from an MPE controller or an MPE clip): each note's own 
 - Turn it on in Live, once for the device: open the menu of the device's title bar (right-click the title bar, or click its "..." button) and choose Enable MPE Mode. The title bar then shows MPE. Live cannot tell by itself that a VST3 plays MPE, so this step is needed; Save as Default Configuration in the same menu keeps it on for new Bebo Samplers.
 - A note's own bend has a range of 48 semitones up and down, which is what Live and MPE controllers use. The BEND knob is still the range of the ordinary pitch wheel, which bends all notes.
 - Each note has a channel to itself, so its note-off ends only that note, and a note that is fading out keeps its bend when the next note starts.
-- Pressure and slide are taken in and change nothing yet.
+- Pressure and slide do nothing until you say what they move, in the options (both are Off to begin with, and saved with the project):
+  - PRESSURE: Volume (a note pressed all the way is twice as loud, +6 dB), Cutoff (the filter opens by up to 3 octaves; the FILTER must be on) or Vibrato (up to 50 cents each way, at VIB's RATE).
+  - SLIDE: Cutoff (up to 3 octaves, the FILTER on), Pan (from left at the bottom to right at the top; a note that has not been slid is in the middle) or Grain Scan (up to 100 % more SCAN, in the Grain engine).
+  - Each moves its own note only, by a fixed amount. They add to what the LFOs and the envelopes do.
+  - Without MPE, PRESSURE follows aftertouch: a key's own (polyphonic aftertouch) moves that key, the channel's moves all notes. SLIDE follows CC 74, for all notes.
 - Notes the arpeggiator plays do not follow a key's own bend (with THRU on, the keys themselves do).
 - With MPE Mode off, Live does not send the notes' own bends to a plug-in at all.
 

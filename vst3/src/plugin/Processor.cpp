@@ -134,17 +134,25 @@ ToboProcessor::ToboProcessor()
     if (!m_engine.load(jsfx))
         m_loadError = juce::String::fromUTF8(m_engine.lastError().c_str());
 
-    for (const tobo::SliderInfo &s : m_engine.sliders()) {
-        auto *p = new SliderParam(m_engine, s);
-        m_params.push_back(p);
-        addParameter(p);
-    }
-    m_gestureAt.assign(m_params.size(), 0);
-    // (after the sliders, so that every parameter a project knows keeps its place)
+    // Every parameter a project knows keeps its place: the 142 sliders the plug-in began with, then the two video
+    // opacities, then the sliders that came later (PRESSURE and SLIDE).
+    const int firstLaterSlider = 142;
+    auto addSliders = [this](int from, int to) {
+        for (const tobo::SliderInfo &s : m_engine.sliders()) {
+            if (s.index < from || s.index >= to)
+                continue;
+            auto *p = new SliderParam(m_engine, s);
+            m_params.push_back(p);
+            addParameter(p);
+        }
+    };
+    addSliders(0, firstLaterSlider);
     m_opacityParam = new LookParam("vopacity", "Video Opacity", m_member.opacity);
     m_masterParam = new LookParam("vmaster", "Video Master Opacity", m_member.master);
     addParameter(m_opacityParam);
     addParameter(m_masterParam);
+    addSliders(firstLaterSlider, 1 << 30);
+    m_gestureAt.assign(m_params.size(), 0);
     m_tracksVar = m_engine.isLoaded() ? m_engine.var("vid_n") : nullptr;
     // MPE: Live plays every note on channel 1 unless MPE Mode is on for the plug-in, and tells the zone when it is
     // (RPN 6). Should that not have come, a note on another channel says as much: the JSFX's mpe_auto.

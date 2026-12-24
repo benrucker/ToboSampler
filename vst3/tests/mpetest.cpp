@@ -6,7 +6,8 @@
 // checks: with no zone every channel bends all notes, as before; RPN 6 makes the zone (in the order a VST3 host may
 // send it too, and before a sample is loaded); a member channel's bend bends its own note only, from the note's first
 // sample, by 48 semitones or what RPN 0 says; the master channel's bend bends all by BEND RANGE; pressure and slide
-// change nothing; a note-off ends its own channel's note only; nothing hangs; a channel's next note does not take the
+// change nothing while OPTIONS' PRESSURE and SLIDE are Off, and move their own note's level, cutoff, vibrato, pan or
+// grain scan when set to; a note-off ends its own channel's note only; nothing hangs; a channel's next note does not take the
 // last one's bend; MONO goes back to the key still held with that key's bend; and a note on channel 2 makes the zone
 // for a host that is known to use channel 1 only otherwise (mpe_auto). With ref=, plain one-channel playing is compared
 // sample for sample with the JSFX given. Exit code 0 when all of it holds.
@@ -29,7 +30,7 @@ static const int BLOCK = 512;
 static const double PI = 3.14159265358979323846;
 static const double F0 = 440;            // the sine, and so the pitch of the root key (60)
 static int NV = 64, VST = 128;           // the JSFX's voices: NV of VST fields each, from memory address 0 (read from it)
-static const int F_ACT = 0, F_GATED = 1, F_NOTE = 2, F_BEND = 12;
+static const int F_ACT = 0, F_GATED = 1, F_NOTE = 2, F_A = 6, F_BEND = 12;
 
 static int g_fail = 0, g_checks = 0;
 static void check(bool ok, const char *fmt, ...)
@@ -153,6 +154,38 @@ struct Rig {
         double s = 0;
         for (double v : x) s += v * v;
         return std::sqrt(s / (double)x.size());
+    }
+    // the level of each side
+    void sides(double &left, double &right)
+    {
+        double sl = 0, sr = 0;
+        for (int b = 0; b < 8; ++b) {
+            block();
+            for (int i = 0; i < BLOCK; ++i) { sl += (double)l[i] * l[i]; sr += (double)r[i] * r[i]; }
+        }
+        left = std::sqrt(sl / (8.0 * BLOCK)); right = std::sqrt(sr / (8.0 * BLOCK));
+    }
+    // how far one tone's pitch moves in the next 0.4 s: its longest period over its shortest (1 for a steady tone)
+    double wobble()
+    {
+        std::vector<double> x;
+        for (int i = 0; i < 38; ++i) block(&x);
+        double last = -1, lo = 1e9, hi = 0;
+        for (size_t i = 1; i < x.size(); ++i) {
+            if (x[i - 1] < 0 && x[i] >= 0) {
+                const double at = (double)(i - 1) + x[i - 1] / (x[i - 1] - x[i]);
+                if (last >= 0) { lo = std::fmin(lo, at - last); hi = std::fmax(hi, at - last); }
+                last = at;
+            }
+        }
+        return hi > 0 ? hi / lo : 0;
+    }
+    // where the voice that plays `key` reads the sample (in samples of it); -1 with none
+    double voiceAt(int key)
+    {
+        for (int i = 0; i < NV; ++i)
+            if (e.mem((uint32_t)(i * VST + F_ACT)) > 0 && e.mem((uint32_t)(i * VST + F_NOTE)) == key) return e.mem((uint32_t)(i * VST + F_A));
+        return -1;
     }
     // every note let go and gone, the bends in the middle
     void quiet()
@@ -373,6 +406,100 @@ int main(int argc, char **argv)
     a = rig.listen({keyHz(62), k60});
     check(a[0] > 0.7 * amp && a[1] < 0.1 * amp, "any channel's wheel bends all notes by BEND RANGE again (%.3f)", a[0]);
     rig.off(0, 60); rig.quiet();
+
+    // ---------------------------------------------------------------- OPTIONS' PRESSURE and SLIDE
+    printf("PRESSURE (OPTIONS)\n");
+    rig.slider("Volume (dB)", -12); rig.zone(15);
+    rig.slider("Pressure", 1); rig.blocks(2);                                   // Volume
+    rig.on(1, 60); rig.on(2, 67); rig.blocks(10);
+    std::vector<double> b = rig.listen({k60, k67});
+    rig.send(0xD0, 1, 127); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    check(std::fabs(a[0] / b[0] - 2) < 0.1 && std::fabs(a[1] / b[1] - 1) < 0.05, "Volume: a note pressed all the way is twice as loud (x%.3f), the other note as it was (x%.3f)", a[0] / b[0], a[1] / b[1]);
+    rig.send(0xD0, 1, 64); rig.blocks(10);
+    a = rig.listen({k60});
+    check(std::fabs(a[0] / b[0] - (1 + 64 / 127.0)) < 0.08, "half pressed: x%.3f", a[0] / b[0]);
+    rig.send(0xD0, 1, 0); rig.blocks(10);
+    a = rig.listen({k60});
+    check(std::fabs(a[0] / b[0] - 1) < 0.05, "let up: as it was (x%.3f)", a[0] / b[0]);
+    rig.send(0xD0, 1, 127); rig.blocks(10); rig.off(1, 60); rig.blocks(60);
+    rig.on(1, 60); rig.send(0xD0, 1, 0); rig.blocks(10);                        // (a controller's pressure at a note's start)
+    a = rig.listen({k60});
+    check(std::fabs(a[0] / b[0] - 1) < 0.05, "the channel's next note starts unpressed (x%.3f)", a[0] / b[0]);
+    rig.off(1, 60); rig.off(2, 67); rig.blocks(60);
+
+    rig.slider("Pressure", 2); rig.slider("Filter", 1); rig.slider("Cutoff (Hz)", 120); rig.blocks(2);      // Cutoff
+    rig.on(1, 60); rig.on(2, 67); rig.blocks(10);
+    b = rig.listen({k60, k67});
+    rig.send(0xD0, 1, 127); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    check(a[0] > 3 * b[0] && std::fabs(a[1] / b[1] - 1) < 0.1, "Cutoff: the pressed note's filter opens (%.4f -> %.4f), the other's stays (%.4f -> %.4f)", b[0], a[0], b[1], a[1]);
+    rig.off(1, 60); rig.off(2, 67); rig.send(0xD0, 1, 0); rig.blocks(60);
+    rig.slider("Filter", 0); rig.slider("Cutoff (Hz)", 1000);
+
+    rig.slider("Pressure", 3); rig.blocks(2);                                   // Vibrato
+    rig.on(1, 60); rig.blocks(10);
+    const double w0 = rig.wobble();
+    rig.send(0xD0, 1, 127); rig.blocks(10);
+    const double w1 = rig.wobble();
+    rig.send(0xD0, 1, 0); rig.blocks(10);
+    const double w2 = rig.wobble();
+    // (50 cents up and down: 2^(1/12), 1.059, from the lowest pitch to the highest)
+    check(w0 < 1.003 && w1 > 1.045 && w1 < 1.075 && w2 < 1.003, "Vibrato: a steady note (%.4f) wavers by 50 cents each way when pressed (%.4f) and is steady again let up (%.4f)", w0, w1, w2);
+    rig.off(1, 60); rig.blocks(60);
+
+    rig.zone(0); rig.slider("Pressure", 1); rig.blocks(2);                      // with no zone
+    rig.on(0, 60); rig.on(0, 67); rig.blocks(10);
+    b = rig.listen({k60, k67});
+    rig.send(0xA0, 0, 67, 127); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    check(std::fabs(a[1] / b[1] - 2) < 0.1 && std::fabs(a[0] / b[0] - 1) < 0.05, "no zone: a key's own aftertouch is that key's (x%.3f; the other key x%.3f)", a[1] / b[1], a[0] / b[0]);
+    rig.send(0xA0, 0, 67, 0); rig.send(0xD0, 0, 127); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    check(std::fabs(a[0] / b[0] - 2) < 0.1 && std::fabs(a[1] / b[1] - 2) < 0.1, "and the channel's aftertouch is every key's (x%.3f, x%.3f)", a[0] / b[0], a[1] / b[1]);
+    rig.send(0xD0, 0, 0); rig.off(0, 60); rig.off(0, 67); rig.blocks(60);
+    rig.slider("Pressure", 0);
+
+    printf("SLIDE (OPTIONS)\n");
+    rig.zone(15); rig.slider("Slide", 2); rig.blocks(2);                        // Pan
+    double sl, sr, cl, cr;
+    rig.on(1, 60); rig.blocks(10); rig.sides(cl, cr);
+    check(cl > 0.01 && std::fabs(cl / cr - 1) < 0.02, "Pan: a note with no slide yet is in the middle (%.4f, %.4f)", cl, cr);
+    rig.cc(1, 74, 0); rig.blocks(10); rig.sides(sl, sr);
+    check(sl > cl && sr < 0.02 * cl, "slide at 0: left (%.4f, %.4f)", sl, sr);
+    rig.cc(1, 74, 127); rig.blocks(10); rig.sides(sl, sr);
+    check(sr > cr && sl < 0.02 * cr, "at 127: right (%.4f, %.4f)", sl, sr);
+    rig.on(2, 67); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    rig.sides(sl, sr);
+    check(sl > 0.3 * cl && sr > cr, "another channel's note stays in the middle beside it (%.4f, %.4f)", sl, sr);
+    rig.cc(1, 74, 64); rig.off(2, 67); rig.blocks(60); rig.sides(sl, sr);
+    check(std::fabs(sl / sr - 1) < 0.05 && std::fabs(sl / cl - 1) < 0.05, "at 64: the middle again (%.4f, %.4f)", sl, sr);
+    rig.off(1, 60); rig.blocks(60);
+
+    rig.slider("Slide", 1); rig.slider("Filter", 1); rig.slider("Cutoff (Hz)", 120); rig.blocks(2);          // Cutoff
+    rig.on(1, 60); rig.cc(1, 74, 0); rig.on(2, 67); rig.cc(2, 74, 0); rig.blocks(10);
+    b = rig.listen({k60, k67});
+    rig.cc(1, 74, 127); rig.blocks(10);
+    a = rig.listen({k60, k67});
+    check(a[0] > 3 * b[0] && std::fabs(a[1] / b[1] - 1) < 0.1, "Cutoff: the slid note's filter opens (%.4f -> %.4f), the other's stays (%.4f -> %.4f)", b[0], a[0], b[1], a[1]);
+    rig.off(1, 60); rig.off(2, 67); rig.cc(1, 74, 0); rig.blocks(60);
+    rig.slider("Filter", 0); rig.slider("Cutoff (Hz)", 1000);
+
+    rig.slider("Slide", 3); rig.slider("Engine", 4); rig.blocks(2);             // Grain Scan
+    rig.on(1, 60); rig.cc(1, 74, 0); rig.on(2, 67); rig.cc(2, 74, 0); rig.blocks(20);
+    double p0 = rig.voiceAt(60), q0 = rig.voiceAt(67);
+    rig.blocks(40);
+    const double slow = rig.voiceAt(60) - p0, other0 = rig.voiceAt(67) - q0;
+    rig.cc(1, 74, 127); rig.blocks(20);
+    p0 = rig.voiceAt(60); q0 = rig.voiceAt(67);
+    rig.blocks(40);
+    const double fast = rig.voiceAt(60) - p0, other1 = rig.voiceAt(67) - q0;
+    check(slow > 1000 && std::fabs(fast / slow - 2) < 0.05 && std::fabs(other1 / other0 - 1) < 0.02,
+          "Grain Scan: the slid note goes through the sample twice as fast (x%.3f), the other as before (x%.3f)", fast / slow, other1 / other0);
+    rig.off(1, 60); rig.off(2, 67); rig.cc(1, 74, 0); rig.blocks(60);
+    rig.slider("Slide", 0); rig.slider("Engine", 0); rig.slider("Volume (dB)", 0);
+    rig.zone(0); rig.quiet();
 
     printf("a host that uses channel 1 only unless MPE is on (mpe_auto)\n");
     rig.on(3, 60); rig.block();
