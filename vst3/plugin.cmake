@@ -134,3 +134,18 @@ add_custom_command(TARGET tobo_plugintest POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${TOBO_THEME_DIR}/gfx" "${TOBO_PT_DIR}/Resources/gfx"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${TOBO_FFMPEG_DLLS} "${TOBO_PT_DIR}/bin"
     VERBATIM)
+
+# ---- the built plugin in a host (tests/hosttest.cpp): JUCE's VST3 host loads the bundle and plays it MPE ----
+juce_add_console_app(tobo_hosttest PRODUCT_NAME "tobo_hosttest")
+target_sources(tobo_hosttest PRIVATE "tests/hosttest.cpp")
+target_compile_definitions(tobo_hosttest PRIVATE
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0)
+target_link_libraries(tobo_hosttest
+    PRIVATE
+        tobo_engine
+        juce::juce_audio_processors
+    PUBLIC
+        juce::juce_recommended_config_flags)
+add_dependencies(tobo_hosttest ToboSampler_VST3)

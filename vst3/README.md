@@ -35,6 +35,15 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
 - The bundle holds, beside the plug-in, FFmpeg's DLLs (loaded from the bundle on first use), the JSFX and the themed
   pictures.
 
+## MPE
+
+The sampler's MIDI code (`handle_midi` in `ToboSampler.jsfx`, and the `mpe_*` functions before it) does it, so the
+JSFX in REAPER plays MPE as well. A zone is there once RPN 6 says so; Live sends it when MPE Mode is turned on for the
+device ([Ableton's notes for plug-in makers](https://ableton.github.io/plugins/mpe-support-plugins)). With MPE Mode
+off Live sends every note on channel 1, so in Live a note on another channel also makes the lower zone (`mpe_auto`,
+set in `Processor.cpp`), in case the RPN did not come. A VST3 has no way to tell Live that it plays MPE: the user
+turns MPE Mode on.
+
 ## Tests
 
 - `tobo_plugintest <media file> <output folder> [fast | hold [seconds]] [second=<media file>]`: opens the plug-in's
@@ -50,11 +59,19 @@ Needs the Visual Studio 2022 Build Tools (C++), git, and Python 3 with Pillow, n
   loads it, moves the pointer as a hand would, and checks the zoom (drag and wheel), the move along the sample, the
   flags and lines of S, L and R, START put on the first sample of a snare (and that a note then begins with it),
   and the time a frame takes while dragging. It prints each check and exits with 0 when all of them pass.
+- `tobo_mpetest <ToboSampler.jsfx> [folder] [ref=<a ToboSampler.jsfx from before MPE>]`: plays the sampler the MIDI an
+  MPE host sends and measures the pitches that come out. It writes a sine, loads it, and checks the zone (RPN 6, in
+  the order a VST3 host may send it too), that a member channel's pitch bend moves its own note only, the master
+  channel's bend, pressure and slide, the note-offs, a channel's next note, MONO, and that nothing hangs. With
+  `ref=`, plain playing on one channel is compared sample for sample with the JSFX given.
+- `tobo_hosttest <Bebo Sampler.vst3> [folder]`: loads the built bundle in JUCE's VST3 host and plays it MPE, the way
+  a host hands it to a VST3 (a note with its channel; pitch bend, pressure and controllers as parameters).
 - `tobo_bench <ToboSampler.jsfx> <sample file> [scale=1.0] [keys]`: prints how long a frame of the panel takes (at
   rest, with a knob turning, with the sample view zoomed and moved) and how long a block of sound takes.
 - `tobo_shot <ToboSampler.jsfx> step...`: draws the panel without a window and writes pictures of it. The steps (a
   size, a file to load, mouse moves, keys, notes, a picture to write) are listed at the top of `tests/shot.cpp`.
 
-Build them with `build.cmd tobo_plugintest Release` (or `tobo_headless`, `tobo_viewtest`, `tobo_bench`, `tobo_shot`).
+Build them with `build.cmd tobo_plugintest Release` (or `tobo_headless`, `tobo_viewtest`, `tobo_mpetest`,
+`tobo_hosttest`, `tobo_bench`, `tobo_shot`).
 The window-less ones take the JSFX the build made for the plug-in, `build\Release\theme\ToboSampler.jsfx`, or the
 original `ToboSampler.jsfx`.

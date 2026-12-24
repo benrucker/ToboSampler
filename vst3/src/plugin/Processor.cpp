@@ -146,6 +146,10 @@ ToboProcessor::ToboProcessor()
     addParameter(m_opacityParam);
     addParameter(m_masterParam);
     m_tracksVar = m_engine.isLoaded() ? m_engine.var("vid_n") : nullptr;
+    // MPE: Live plays every note on channel 1 unless MPE Mode is on for the plug-in, and tells the zone when it is
+    // (RPN 6). Should that not have come, a note on another channel says as much: the JSFX's mpe_auto.
+    if (double *autoZone = m_engine.isLoaded() ? m_engine.var("mpe_auto") : nullptr)
+        *autoZone = juce::PluginHostType().isAbletonLive() ? 1.0 : 0.0;
     for (const tobo::SliderInfo &s : m_engine.sliders())
         if (juce::String::fromUTF8(s.name.c_str()).containsIgnoreCase("Video Turn"))
             m_turnSlider = s.index;

@@ -103,6 +103,17 @@ The menu above the engine panel chooses how the sample is played.
 - PLAY: bend range, glide and mono. In mono, letting go of the key that is playing goes back to the most recent key still held, as on a mono synth.
 - In the options: POLY (up to 32 notes at once), STEAL (which note gives way), SAME NOTE and ANTI-ALIAS.
 
+## MPE
+
+Bebo Sampler plays MPE (from an MPE controller or an MPE clip): each note's own pitch bend bends that note only.
+
+- Turn it on in Live, once for the device: open the menu of the device's title bar (right-click the title bar, or click its "..." button) and choose Enable MPE Mode. The title bar then shows MPE. Live cannot tell by itself that a VST3 plays MPE, so this step is needed; Save as Default Configuration in the same menu keeps it on for new Bebo Samplers.
+- A note's own bend has a range of 48 semitones up and down, which is what Live and MPE controllers use. The BEND knob is still the range of the ordinary pitch wheel, which bends all notes.
+- Each note has a channel to itself, so its note-off ends only that note, and a note that is fading out keeps its bend when the next note starts.
+- Pressure and slide are taken in and change nothing yet.
+- Notes the arpeggiator plays do not follow a key's own bend (with THRU on, the keys themselves do).
+- With MPE Mode off, Live does not send the notes' own bends to a plug-in at all.
+
 ## Second page (MOD)
 
 ![The second page, with the on-screen keyboard](docs/bebo_sampler_mod.png)
@@ -263,6 +274,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 
 - **Bebo Sampler is not in Live's browser:** in Preferences > Plug-Ins, turn on "Use VST3 Plug-In System Folders" and click Rescan. Check that `C:\Program Files\Common Files\VST3\Bebo Sampler.vst3` exists.
 - **`install.cmd` says the copy failed:** Live has the plug-in open. Close Live and run it again.
+- **Bending one note of an MPE controller or clip does nothing:** MPE Mode is off for the device. Choose Enable MPE Mode in the menu of its title bar (see [MPE](#mpe)).
 - **"COULD NOT READ THE FILE":** the file was moved or deleted, or FFmpeg cannot open it.
 - **The dock says "Load a video file in the sampler to see it here" or "Sound only: no picture to show":** the loaded sample is an audio file. The sampler still plays it.
 - **ARM CAPTURE says "Capturing needs a video file loaded in the sampler":** load a video file first.

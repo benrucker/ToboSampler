@@ -99,6 +99,10 @@ target_link_libraries(tobo_bench PRIVATE tobo_engine)
 add_executable(tobo_viewtest "tests/viewtest.cpp")
 target_link_libraries(tobo_viewtest PRIVATE tobo_engine)
 
+# MPE: the MIDI an MPE host sends, and the pitches that come out
+add_executable(tobo_mpetest "tests/mpetest.cpp")
+target_link_libraries(tobo_mpetest PRIVATE tobo_engine)
+
 if(TOBO_BUILD_PLUGIN)
     include("plugin.cmake")
 endif()

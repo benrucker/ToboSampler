@@ -285,6 +285,14 @@ gv_i = 0; loop(NV * 48, GVS[gv_i] = -1; gv_i += 1); memset(GVU, 0, 16);
 // MONO's key order (2026-12-07): per key the order it was pressed in (0 = never) and its velocity, so letting go of the
 // sounding key goes back to the newest key still down (KDOWN says which are down). In the scratch block's free end too.
 MKO = GVO + 16; MKV = MKO + 128; memset(MKO, 0, 256); mk_ser = 0;
+// MPE (see mpe_zone, before handle_midi), in the last 512 of the scratch block. Per channel (16 each): MCB the pitch
+// bend (-1..1), MRM / MRL the RPN chosen (CC 101 / 100; 127 = none), MRD the last data entry (CC 6), MRT the block it
+// came in. KCH: per key the member channel of its last note-on (-1 = none). Per voice: VCH the member channel whose
+// bend it follows (-1 = none), VMB that bend in semitones (kept when the voice lets go of the channel).
+MCB = SPSC + 65536 - 512; MRM = MCB + 16; MRL = MRM + 16; MRD = MRL + 16; MRT = MRD + 16; KCH = MRT + 16; VCH = KCH + 128; VMB = VCH + NV;
+// (the zones stay through a new @init, which REAPER runs when it starts playing: they are told once)
+!mpe_ready ? ( mpe_ready = 1; mpe_lo = 0; mpe_hi = 0; mpe_rng = 48; memset(MCB, 0, 16); memset(MRM, 127, 32); memset(MRT, -1, 16); );
+memset(KCH, -1, 128); memset(VCH, -1, NV); memset(VMB, 0, NV); mpe_vch = -1; mpe_och = -1;
 SPV0 = SPSC + 65536; SPVS = 8192; SPT0 = SPV0 + NV * SPVS; SPTS = 2056;
 SPQ0 = SPT0 + NV * SPTS; SPQS = 8192;   // (per voice: the last frame's spectrum, the next frame's phase reference)
 BIG0 = SPQ0 + NV * SPQS;
@@ -2722,6 +2730,7 @@ function vturn_next(s, note) local(o, t) (
 function voice_start(vi, note, vel, glideFrom) local(v, N, sn, g, semis0) (
   v = vbase(vi);
   v[F_NOTE] = note;
+  VCH[vi] = mpe_vch; VMB[vi] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0;   // (MPE: the note's own bend, from its first sample)
   serial_ctr += 1; v[F_SERIAL] = serial_ctr;
   uni_k > 0 ? v[F_VSLOT] = uni_slot0 : vslot_assign(vi);
   uni_k == 0 ? ( vpan_cur = vpan_ctr; vpan_ctr = (vpan_ctr + 1) % 8; );
@@ -3427,7 +3436,7 @@ function voice_begin(vi) local(v, useLp, q, g, pos0) (
     v[F_TGAIN] = f32(f32(p_gain * vr_normGain) * v[F_VEL]);
     v[F_TVOL] != 1 ? v[F_TGAIN] *= v[F_TVOL];
     p_ndepth != 0 ? v[F_TGAIN] *= 10 ^ (note_db(v[F_NOTE]) / 20);
-    !v[F_INIT] ? ( v[F_GAINSM] = v[F_TGAIN]; v[F_BEND] = vr_bendTarget; v[F_INIT] = 1; );
+    !v[F_INIT] ? ( v[F_GAINSM] = v[F_TGAIN]; v[F_BEND] = VMB[vi] != 0 ? f32(vr_bendTarget + VMB[vi]) : vr_bendTarget; v[F_INIT] = 1; );
     useLp = v[F_LPCH] && p_formant && D_LPC && !p_grain;
     v[F_USELP] = useLp;
     v[F_UGR] = vr_useGrains;
@@ -3633,12 +3642,14 @@ function gr_tick(vi, r, k) local(v, N, lpA, living, gs, i, hop, nj, j, o) (
 
 // one anti-aliased read at pos with level lv (two dot products of adjacent phases, interpolated); near the ends: readS
 // one host sample of voice vi -> adds to out_l / out_r
-function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA, w2, p2, nl, nr, ff, living, gi, gs, ag, sp, w, sl, sR, tl, tr, wC, amp, dead, k, ld, ps_ws, ps_d) (
+function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA, w2, p2, nl, nr, ff, living, gi, gs, ag, sp, w, sl, sR, tl, tr, wC, amp, dead, k, ld, ps_ws, ps_d, bt) (
   v = vbase(vi);
   N = src_n; k = vr_k; dead = 0;
   // the C++ voice smooths the bend in 32-bit floats; it settles some float steps away from the target, and that
   // small pitch offset adds up in the read position, so it is copied exactly
-  v[F_BEND] !== vr_bendTarget ? v[F_BEND] = f32(vr_bendTarget + f32(f32(v[F_BEND] - vr_bendTarget) * vr_bendCoef));
+  // (MPE: the note's own bend on top of everyone's; none, and the target is the one it always was)
+  bt = VMB[vi] != 0 ? f32(vr_bendTarget + VMB[vi]) : vr_bendTarget;
+  v[F_BEND] !== bt ? v[F_BEND] = f32(bt + f32(f32(v[F_BEND] - bt) * vr_bendCoef));
   v[F_GAINSM] = (v[F_TGAIN] + ((v[F_GAINSM] - v[F_TGAIN]) * vr_gainCoef));
   v[F_GLD0] != 0 ? (
     v[F_GLP] += v[F_GLI]; v[F_GLP] >= 1 ? ( v[F_GLIDE] = 0; v[F_GLD0] = 0; ) : v[F_GLIDE] = v[F_GLD0] * (1 - glide_shape(v[F_GLP]));
@@ -3919,7 +3930,8 @@ function note_on(note, vel) local(glideFrom, i, v, slot, best, bestG, g, nu, hel
     p_mono && p_legato && held >= 0 ? (
       // mono LEGATO (Serum 2): the held note takes the new pitch; its envelopes and LFOs go on
       g = held >= 0 ? voice_pitch(vbase(held)) : 0;
-      i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_ULEAD] == held ? ( v[F_NOTE] = note; glide_set(v, p_glide > 0.5 ? f32(g - note) : 0); ); i += 1);
+      i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_ULEAD] == held ? ( v[F_NOTE] = note; glide_set(v, p_glide > 0.5 ? f32(g - note) : 0);
+        VCH[i] = mpe_vch; VMB[i] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0; ); i += 1);   // (MPE: and the new key's bend)
       last_voice = held; last_note = note; has_last = 1;
       nu = -1;   // (no new voices)
     );
@@ -4444,10 +4456,55 @@ function arp_tick() local(b, steplen, bpos, bprev, st, i, j, alive, v, x) (
 );
 function arp_clear() ( arp_anc = -1; arp_release(); arp_n = 0; arp_run = 0; arp_free = 0; arp_dirty = 1; arp_qn = 0; arp_reset(); );
 
+// ---------------------------------------------------------------- MPE (MIDI Polyphonic Expression, M1-100-UM)
+// A zone is a master channel (1: the lower zone, 16: the upper) and the member channels next to it. Each note has a
+// member channel to itself, and the pitch bend on that channel is the note's own: +-48 semitones (mpe_rng; RPN 0 on a
+// member channel says another range). The master channel's bend bends every note by BEND RANGE, as it always did.
+// A zone is there once the host or the controller says so: RPN 6 on the master channel, its value the number of
+// member channels (0 takes the zone away). Live sends it when MPE Mode is turned on for the plug-in. With no zone
+// every channel is the one keyboard, as before.
+function mpe_member(ch) ( (ch >= 1 && ch <= mpe_lo) || (ch <= 14 && ch >= 15 - mpe_hi); );
+// a zone of n member channels (the two zones share the 14 channels between their masters: the newer one takes its own)
+function mpe_zone(up, n) local(lo, hi) (
+  n = clamp(floor(n + 0.5), 0, 15); lo = mpe_lo; hi = mpe_hi;
+  up ? ( hi = n; lo = max(0, min(lo, 14 - n)); ) : ( lo = n; hi = max(0, min(hi, 14 - n)); );
+  // (told again as it is, nothing happens; changed, the notes go on at the pitch they have and every channel's bend
+  // starts from the middle)
+  lo != mpe_lo || hi != mpe_hi ? ( mpe_lo = lo; mpe_hi = hi; memset(VCH, -1, NV); memset(MCB, 0, 16); );
+);
+// the bend of a member channel: its note's (all its unison voices'). A note in its first millisecond starts from it:
+// the bend a host sends with a note-on may come just after it.
+function mpe_bend(ch, x) local(i, v) (
+  MCB[ch] = x;
+  i = 0; loop(NV, VCH[i] == ch ? ( VMB[i] = x * mpe_rng; v = vbase(i); v[F_VIBT] < 0.001 * srate ? v[F_BEND] = f32(vr_bendTarget + VMB[i]); ); i += 1);
+);
+// a new note on a member channel: what still sounds of the last one keeps the bend it has
+function mpe_take(ch) local(i) ( i = 0; loop(NV, VCH[i] == ch ? VCH[i] = -1; i += 1); );
+// a note of a member channel let go: its release keeps the bend it has (controllers put the bend back to the middle
+// for the channel's next note). The same key still down on another channel stays a key that is down.
+function mpe_let(note, ch) local(i, v) (
+  i = 0; loop(NV, v = vbase(i);
+    VCH[i] == ch && v[F_NOTE] == note ? VCH[i] = -1
+    : VCH[i] >= 0 && v[F_ACT] && v[F_GATED] && !v[F_PEDAL] && v[F_NOTE] == note ? ( KDOWN[note] = 1; KCH[note] = VCH[i]; );
+    i += 1);
+);
+// an RPN whose number and value are both in (a VST3 host sends CC 101, 100 and 6 as three parameters, which may come
+// in any order within a block: the value waits for its number until the block ends)
+function mpe_rpn(ch) (
+  MRM[ch] == 0 && MRL[ch] == 6 && (ch == 0 || ch == 15) ? ( MRT[ch] = -1; mpe_zone(ch == 15, MRD[ch]); )
+  : MRM[ch] == 0 && MRL[ch] == 0 && mpe_member(ch) ? ( MRT[ch] = -1; mpe_rng = clamp(MRD[ch], 0, 96); );
+);
+function mpe_cc(ch, cc, val) (
+  cc == 101 ? ( MRM[ch] = val; MRT[ch] == mpe_blk ? mpe_rpn(ch); )
+  : cc == 100 ? ( MRL[ch] = val; MRT[ch] == mpe_blk ? mpe_rpn(ch); )
+  : cc == 6 ? ( MRD[ch] = val; MRT[ch] = mpe_blk; mpe_rpn(ch); );
+);
+
+// (MPE: a note-off on a member channel, mpe_och, lets go of that channel's note only: the same key may sound on another)
 function note_off(note) local(i, v) (
   i = 0; loop(NV,
     v = vbase(i);
-    v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && v[F_NOTE] == note ? ( pedal_down ? v[F_PEDAL] = 1 : voice_release(v); );
+    v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && v[F_NOTE] == note && (mpe_och < 0 || VCH[i] < 0 || VCH[i] == mpe_och) ? ( pedal_down ? v[F_PEDAL] = 1 : voice_release(v); );
     i += 1;
   );
 );
@@ -4457,7 +4514,7 @@ function arp_trig_key(note) ( ARPG[AG_TOCT] >= 0 && note >= ARPG[AG_TOCT] * 12 &
 // let go of the voices of a key that the arpeggiator did not start (THRU notes, notes from before ARP was on)
 function note_off_plain(note) local(i, v) (
   i = 0; loop(NV, v = vbase(i);
-    v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && !v[F_ARP] && v[F_NOTE] == note ? ( pedal_down ? v[F_PEDAL] = 1 : voice_release(v); );
+    v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && !v[F_ARP] && v[F_NOTE] == note && (mpe_och < 0 || VCH[i] < 0 || VCH[i] == mpe_och) ? ( pedal_down ? v[F_PEDAL] = 1 : voice_release(v); );
     i += 1);
 );
 function key_on(note, vel) local(b) (
@@ -4475,7 +4532,7 @@ function key_on(note, vel) local(b) (
 function mono_back(note) local(i, v, k, best, snd) (
   snd = 0; i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && v[F_NOTE] == note ? snd = 1; i += 1);
   k = -1; best = 0; i = 0; loop(128, KDOWN[i] && i != note && MKO[i] > best ? ( k = i; best = MKO[i]; ); i += 1);
-  snd && k >= 0 ? note_on(k, MKV[k]);
+  snd && k >= 0 ? ( mpe_vch = mpe_member(KCH[k]) ? KCH[k] : -1; note_on(k, MKV[k]); mpe_vch = -1; );   // (MPE: with that key's own bend)
 );
 function key_off(note) (
   p_arp && arp_trig_key(note) ? 0
@@ -4488,18 +4545,23 @@ function arp_pedal_set(down) local(i) (
   !down && !(ARPS + arp_slot * 48)[A_LATCH] ? ( i = arp_n - 1; loop(arp_n, !KDOWN[ARPH[i * 3]] ? arp_del(ARPH[i * 3]); i -= 1); );
 );
 function all_voices(op) local(i, v) ( i = 0; loop(NV, v = vbase(i); op == 0 ? voice_release(v) : voice_kill(v); i += 1); i = 0; loop(128, KDOWN[i] = 0; i += 1); );
-function handle_midi(m1, m2, m3) local(st, i, v) (
-  st = m1 & 0xF0;
-  st == 0x90 && m3 > 0 ? ( KDOWN[m2] = 1; key_on(m2, m3 / 127); )
-  : st == 0x80 || (st == 0x90 && m3 == 0) ? ( KDOWN[m2] = 0; key_off(m2); )
-  : st == 0xE0 ? bend_norm = f32((m2 + m3 * 128 - 8192) / 8192)
+function handle_midi(m1, m2, m3) local(st, ch, mem, i, v) (
+  st = m1 & 0xF0; ch = m1 & 0x0F;
+  // (mpe_auto: a host that plays every note on channel 1 unless its MPE mode is on, and did not tell the zone)
+  st == 0x90 && m3 > 0 && ch > 0 && mpe_auto && !mpe_lo && !mpe_hi ? mpe_zone(0, 15);
+  mem = mpe_member(ch);
+  st == 0x90 && m3 > 0 ? ( mem ? mpe_take(ch); KDOWN[m2] = 1; KCH[m2] = mem ? ch : -1; mpe_vch = KCH[m2]; key_on(m2, m3 / 127); mpe_vch = -1; )
+  : st == 0x80 || (st == 0x90 && m3 == 0) ? ( KDOWN[m2] = 0; mpe_och = mem ? ch : -1; key_off(m2); mpe_och = -1; mem ? mpe_let(m2, ch); )
+  : st == 0xE0 ? ( mem ? mpe_bend(ch, (m2 + m3 * 128 - 8192) / 8192) : bend_norm = f32((m2 + m3 * 128 - 8192) / 8192); )
   : st == 0xB0 ? (
     m2 == 64 && p_arp ? arp_pedal_set(m3 >= 64)
     : m2 == 64 ? (
       pedal_down = m3 >= 64;
       !pedal_down ? ( i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_PEDAL] ? voice_release(v); i += 1); );
-    ) : m2 == 123 ? ( arp_clear(); all_voices(0); ) : m2 == 120 ? ( arp_clear(); all_voices(1); );
+    ) : m2 == 123 ? ( arp_clear(); all_voices(0); ) : m2 == 120 ? ( arp_clear(); all_voices(1); )
+    : mpe_cc(ch, m2, m3);
   );
+  // (a member channel's pressure, 0xD0, and slide, CC 74, are taken and change nothing)
 );
 
 
@@ -6643,7 +6705,7 @@ drop_req != drop_seen ? ( drop_seen = drop_req; strcpy(#ld_path, #drop_path); lo
 // the panel's queue: notes of the on-screen keyboard, the preview of a click on the waveform
 while (gq_r < gq_w) (
   qq = GQ + (gq_r % 1024) * 4;
-  qq[0] == 1 ? ( KDOWN[qq[1]] = 1; smp_ok ? key_on(qq[1], qq[2] / 127); )
+  qq[0] == 1 ? ( KDOWN[qq[1]] = 1; KCH[qq[1]] = -1; smp_ok ? key_on(qq[1], qq[2] / 127); )
   : qq[0] == 2 ? ( KDOWN[qq[1]] = 0; smp_ok ? key_off(qq[1]); )
   : qq[0] == 3 ? ( smp_ok ? ( note_on(p_root, 0.8); last_voice >= 0 ? grp_mark(last_voice, F_PREVIEW); ); )
   : qq[0] == 4 ? ( i = 0; loop(NV, vv = vbase(i); vv[F_PREVIEW] && vv[F_ACT] && vv[F_GATED] ? voice_release(vv); i += 1); );
@@ -6704,7 +6766,7 @@ gmem[36] == 1 ? ( i = 0; loop(128, gmem[15200 + i] = CVG[cv_cur * 128 + i]; i +=
     k = 0; loop(17, gmem[16498 + k] = TBG[i * 17 + k]; k += 1); gmem[16515] = ARPG[AG_TSRC]; gmem[16516] = ARPG[AG_TMUL]; gmem[16517] = ARPG[AG_TBPM]; gmem[16518] = TBCR[i]; );   // (its PITCH)   // (and the slot's TABLE)                   //  its pattern)
 gmem[57] != cv_up_seen ? ( cv_up_seen = gmem[57];
   i = 0; loop(128, CVG[(1 - cv_cur) * 128 + i] = gmem[9400 + i]; i += 1); cv_cur = 1 - cv_cur; );
-q_n = 0;
+q_n = 0; mpe_blk += 1;
 while (midirecv(q_ofs, q_m1, q_m2, q_m3)) (
   q_n < 1024 ? ( QEV[q_n * 4] = q_ofs; QEV[q_n * 4 + 1] = q_m1; QEV[q_n * 4 + 2] = q_m2; QEV[q_n * 4 + 3] = q_m3; q_n += 1; );
 );
@@ -6774,7 +6836,8 @@ rec_id > 0 && gmem[86] < 20000 ? (
 // MIDI events due at this sample (the voices' per-stretch state is renewed after them, as the C++ render calls do)
 q_any = 0;
 while (q_i < q_n && QEV[q_i * 4] <= s_i) (
-  smp_ok ? handle_midi(QEV[q_i * 4 + 1], QEV[q_i * 4 + 2], QEV[q_i * 4 + 3]);
+  smp_ok ? handle_midi(QEV[q_i * 4 + 1], QEV[q_i * 4 + 2], QEV[q_i * 4 + 3])
+  : (QEV[q_i * 4 + 1] & 0xF0) == 0xB0 ? mpe_cc(QEV[q_i * 4 + 1] & 0x0F, QEV[q_i * 4 + 2], QEV[q_i * 4 + 3]);   // (with no sample yet: an MPE zone is kept)
   q_i += 1; q_any = 1;
 );
 q_any && smp_ok ? ( block_consts(); i = 0; loop(NV, voice_begin(i); i += 1); );
