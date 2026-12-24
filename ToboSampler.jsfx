@@ -30,6 +30,7 @@ options:gfx_idle             // @gfx also runs while the window is closed: it op
 //                  9332..9347: the note in each slot (tests). Test hooks: [74] opens the popover, [75] sets the
 //                  video tracks once (panel), [76] sets them while it is non-zero, [77] shows the keyboard;
 //                  readouts [78] [79] gfx_w / gfx_h, [92] [93] [94] the panel's origin and scale, [97] the engine list is open; [96] = 1 opens it
+//   21000..21065   SLICE (tests): on, how many markers, their frames
 //   1000000..      the video record (2 values a grid point); 7900000.. its per-block probe log
 in_pin:none
 out_pin:left
@@ -188,7 +189,7 @@ PI = 3.14159265358979323846;
 // small fixed areas
 NV = 64;                         // voices (the C++ kNumVoices is 16; POLY limits the notes, as Serum 2's: up to 32)
 REC_HZ = 120; REC_B = 1000000; REC_MAX = 3000000; REC_L = 7900000;   // the video bake's recording (see @block)
-VST = 128;     V0 = 0;           // voice fields
+VST = 136;     V0 = 0;           // voice fields (128 until 2026-12-24: the slices' three came after them)
 VGN = 48; VGS = 16; VG0 = V0 + NV * VST;         // voice grains (PSOLA engine)
 EGN = 64; EGS = 20; EG0 = VG0 + NV * VGN * VGS;  // formant engine grains
 ESS = 256; ES0 = EG0 + NV * EGN * EGS;           // formant engine: kA[40] kB[40] synL b[41] synR b[41]
@@ -287,6 +288,13 @@ gv_i = 0; loop(NV * 48, GVS[gv_i] = -1; gv_i += 1); memset(GVU, 0, 16);
 // MONO's key order (2026-12-07): per key the order it was pressed in (0 = never) and its velocity, so letting go of the
 // sounding key goes back to the newest key still down (KDOWN says which are down). In the scratch block's free end too.
 MKO = GVO + 16; MKV = MKO + 128; memset(MKO, 0, 256); mk_ser = 0;
+// SLICE (2026-12-24): the markers of the sample view's SLICE tab. Two copies of 72 (the audio reads SLM + sl_cur * 72;
+// the panel writes the other copy and flips sl_cur, as the VELO / NOTE graphs do): [0..63] the markers in frames of
+// the sample, in the order they stand, [64] how many. Then the panel's scratch for their flags (64 x 2: x, flag x).
+// sl_on: the SLICE tab is the one shown, and the keys from middle C up play the markers. Saved with the rest (ser_v 11).
+SLN = 64; SLM = MKV + 128; G_SLF = SLM + 144; G_SLP = G_SLF + 128;   // (G_SLP: their columns on the waveform's layer, 64)
+!sl_ready ? ( sl_ready = 1; sl_on = 0; sl_cur = 0; memset(SLM, 0, 144); );
+sl_req = -1; sl_fr = -1; sl_to = 0;
 // MPE (see mpe_zone, before handle_midi), in the last 1024 of the scratch block. Per channel (16 each): MCB the pitch
 // bend (-1..1), MRM / MRL the RPN chosen (CC 101 / 100; 127 = none), MRD the last data entry (CC 6), MRT the block it
 // came in, MCP the pressure (0..1), MCS the slide (CC 74, 0..1; -1 = none came yet). KCH: per key the member channel
@@ -320,6 +328,7 @@ F_EQUIET = 48; F_EY1L = 49; F_EY1R = 50; F_USELP = 51; F_TGAIN = 52;
 F_VSLOT = 53;                    // the voice's video slot (chord video), -1 = none
 F_VORI = 123;                    // the voice's video turn (NOTE TURN, 0..7)
 F_LOFS = 124;                    // the loop window's offset the voice's read positions were moved by (LFO Loop Position)
+F_SLC = 128; F_SLE = 129; F_SLG = 130;   // SLICE: the voice plays a slice (its key is no pitch), the frame its slice ends at (0: the sample's end), the cut's gain there (1: not yet)
 F_NLOF = 125; F_VPAN = 126; F_XEND = 127;   // (F_XEND: the TABLE's X length: where in the source the voice is released, 0 none)                    // (Voice) the part of it the mark cursor F_NU has taken in
 F_TVOL = 69;                     // the ARP TABLE's VOL (1 = none): the voice's level
 F_VRAW = 54;                     // the key's velocity (0..1) before the curve (the VELOCITY graph shows it)
@@ -741,7 +750,7 @@ function g_knob(k, x, y, r, prm, bip, off, lbl, full, tip, ops) local(b) (
   b[13] = g_to01(prm, g_get(prm)); b[14] = max(60, 2 * ceil(r + 8)); b[15] = 0;
 );
 g_knob(0, 576, 498, 46, 3, 0, 0, "ROOT KEY", "ROOT KEY", "Pitch the sample was recorded at (the key that plays it as is)", "AUTO ROOT sets it from the sample");
-g_knob(1, 66, 389, 22, 5, 0, 0, "START", "START", "Where playback starts in the sample (the S flag on the waveform also moves it)", "While SUSTAIN LOOP is on, START cannot go past the loop start");
+g_knob(1, 66, 389, 22, 5, 0, 15, "START", "START", "Where playback starts in the sample (the S flag on the waveform also moves it)", "While SUSTAIN LOOP is on, START cannot go past the loop start");
 g_knob(2, 122, 351, 18, 10, 0, 1, "XFADE", "SUSTAIN LOOP XFADE", "Length of the crossfade that smooths the loop seam", "");
 // (2026-12-01: DENOISE, PITCH / FINE, SUSTAIN / RELEASE (SUSTAIN up, RELEASE down by the edge) and
 // Spectral's three moved so the gaps to the plates' slanted edges, measured on a screenshot, match)
@@ -938,12 +947,12 @@ g_prm(150, 143, 7, 0, 3, 1, 0, 0, 2);   g_prm(151, 144, 7, 0, 3, 1, 0, 0, 2);
 // (the slot's TABLE: number buttons on the TABLE view, 2026-12-04 the user; param 145 stays for the host)
 
 // a control that does nothing at the moment (rule: 1 loop off, 2 neither flatten nor formant, 3 arp off, 4 grain off,
-// 5 note depth 0, 6 velocity 0)
-function g_needs(rule) ( rule == 1 ? "Needs SUSTAIN LOOP on (LOOP in RANGE)" : rule == 2 ? "Needs FLATTEN or FORMANT on" : rule == 3 ? "Needs ARP on (click the ARP tag)"
+// 5 note depth 0, 6 velocity 0, ... 15 the SLICE tab is on)
+function g_needs(rule) ( rule == 15 || (rule == 1 && sl_on) ? "Not used by slices (the SLICE tab of the waveform is on)" : rule == 1 ? "Needs SUSTAIN LOOP on (LOOP in RANGE)" : rule == 2 ? "Needs FLATTEN or FORMANT on" : rule == 3 ? "Needs ARP on (click the ARP tag)"
   : rule == 4 ? "Needs the GRAIN engine (click the GRAIN tag)" : rule == 5 ? "Needs NOTE DEPTH other than 0" : rule == 6 ? "Needs VEL above 0"
   : rule == 7 || rule == 8 ? "Needs a DEST (the menu beside the tag)" : rule == 9 ? "Needs FILTER on (click the FILTER tag)" : rule == 10 ? "Needs UNISON VOICES above 1"
   : rule == 11 ? "Needs the GRAIN engine and LOOP GRAINS on" : rule == 12 ? "Needs ARP and VELOCITY on" : rule == 13 ? "Needs ARP on and WRAP = Phantom" : rule == 14 ? "WRAP Phantom moves by octaves (12)" : ""; );
-function g_needs_n(rule) ( rule == 1 ? "NEEDS SUSTAIN LOOP" : rule == 2 ? "NEEDS FLATTEN / FORMANT" : rule == 3 ? "NEEDS ARP ON"
+function g_needs_n(rule) ( rule == 15 || (rule == 1 && sl_on) ? "NOT USED BY SLICES" : rule == 1 ? "NEEDS SUSTAIN LOOP" : rule == 2 ? "NEEDS FLATTEN / FORMANT" : rule == 3 ? "NEEDS ARP ON"
   : rule == 4 ? "NEEDS THE GRAIN ENGINE" : rule == 5 ? "NEEDS NOTE DEPTH" : rule == 6 ? "NEEDS VEL ABOVE 0"
   : rule == 7 || rule == 8 ? "NEEDS A DEST" : rule == 9 ? "NEEDS FILTER ON" : rule == 10 ? "NEEDS 2+ UNISON VOICES" : rule == 11 ? "NEEDS LOOP GRAINS" : rule == 12 ? "NEEDS ARP VELOCITY" : rule == 13 ? "NEEDS WRAP PHANTOM" : rule == 14 ? "PHANTOM: OCTAVES" : "UNAVAILABLE"; );
 // shown on this page: in Spectral its TONE / STRETCH / ODD-EVEN take the place of FLATTEN, FORMANT and DENOISE
@@ -960,7 +969,7 @@ function g_sshown(k) local(pg) (
   pg = G_SW[k * 12 + 10];
   (pg == g_page || pg < 0 || (pg >= 10 && g_ov == pg - 10 && (pg >= 18 ? g_page : !g_page))) && (k >= 2 && k <= 4 ? g_vctl() : k == 6 || k == 7 ? 0 : 1);
 );
-function g_off(rule) ( rule == 1 ? slider8 < 0.5 : rule == 2 ? ((slider14 < 0.5 && slider12 < 0.5) || floor(slider125 + 0.5) == 0) : rule == 3 ? slider27 < 0.5
+function g_off(rule) ( rule == 15 ? sl_on : rule == 1 ? slider8 < 0.5 || sl_on : rule == 2 ? ((slider14 < 0.5 && slider12 < 0.5) || floor(slider125 + 0.5) == 0) : rule == 3 ? slider27 < 0.5
                        : rule == 4 ? floor(slider125 + 0.5) != 4 : rule == 5 ? slider26 == 0 : rule == 6 ? slider7 <= 0
                        : rule == 7 ? slider71 < 0.5 : rule == 8 ? slider81 < 0.5 : rule == 9 ? slider59 < 0.5 : rule == 10 ? slider99 < 1.5 : rule == 11 ? floor(slider125 + 0.5) != 4 || slider53 < 0.5 : rule == 12 ? slider27 < 0.5 || ARPS[g_aslot() * 48 + A_VEL] < 0.5
   : rule == 13 ? slider27 < 0.5 || ARPS[g_aslot() * 48 + A_PWRAP] != 1 : rule == 14 ? slider27 < 0.5 || ARPS[g_aslot() * 48 + A_PWRAP] == 1 : 0; );
@@ -2492,6 +2501,7 @@ function flt_voice(vi, v, l, rr) local(e, fc, yl, yr, fm) (
   v[F_FCNT] <= 0 ? (
     v[F_FCNT] = 32;
     fc = p_fcut * 2 ^ (p_fkt * (v[F_NOTE] - p_root) / 12 + p_famt * e + lfo_cut);
+    v[F_SLC] && p_fkt != 0 ? fc *= 2 ^ (-p_fkt * (v[F_NOTE] - p_root) / 12);   // (a slice: its key is no pitch, the cutoff stays)
     flt_set(vi, clamp(fc, 20, vr_ftop), clamp(p_fres + lfo_res, 0, 1), p_ftype, fm, v[F_FMONO]);
   );
   yl = flt_l(vi, l, p_ftype, fm);
@@ -2571,7 +2581,7 @@ function read_params() (
   p_vel = slider7;
   p_norm = slider5 > 0.5;
   p_start = slider6;
-  p_loopOn = slider8 > 0.5;
+  p_loopOn = slider8 > 0.5 && !sl_on;   // (SLICE: a slice runs to its end, the sustain loop waits for the RANGE tab)
   p_ls = slider9; p_le = slider10; p_xf = slider11;
   p_formant = slider12 > 0.5; p_speed = slider13 > 0.5; p_flatten = slider14 > 0.5; p_denoise = slider15; p_vscan = clamp(slider131 / 100, 0, 1); p_vfade = clamp(slider132 / 100, 0.01, 1);
   p_att = slider16; p_dec = slider17; p_sus = slider18; p_rel = slider19;
@@ -2747,6 +2757,35 @@ function mpe_attach(vi) (
   VCH[vi] = mpe_vch; VMB[vi] = mpe_vch >= 0 ? MCB[mpe_vch] * mpe_rng : 0;
   VPR[vi] = mpe_vch >= 0 ? MCP[mpe_vch] : 0; VSL[vi] = mpe_vch >= 0 ? MCS[mpe_vch] : -1;
 );
+// ---- SLICE: which slice a key plays. Middle C (60) is the first marker, the key above it the second, and so on; a
+// key without a marker plays nothing. -> sl_fr the frame the note starts at (-1: no slice mode), sl_to the frame it is
+// cut at (the next marker; 0: the sample's end). 1 when the note sounds. (sl_req >= 0: the panel asks for that slice,
+// whatever the key.)
+// TODO (strum mode, see TODO.md): the keys from two octaves above middle C (84) up are to play a slice at the key's
+// pitch. Not built yet: with more than 24 slices those keys are slices.
+SL_KEY0 = 60;
+function slice_count() ( clamp(floor((SLM + sl_cur * 72)[64] + 0.5), 0, SLN); );
+// where the sample ends for a voice: at its slice's end. Every engine reads the sample up to here and no further, so
+// a grain (or Spectral's frame) that begins near a slice's end has nothing of the next slice in it
+// [measured 2026-12-24 with the next slice a snare: Grain at PITCH +12 played it at full level, Spectral at a sixth]
+function slice_lim(v) ( v[F_SLE] > 0 ? min(v[F_SLE], src_n) : src_n; );
+// a copy of the markers made fit to play: whole frames, none below 0, in the order they stand, no two on one frame
+function slice_tidy(b) local(n, i, j, t) (
+  n = clamp(floor(b[64] + 0.5), 0, SLN);
+  i = 0; loop(n, b[i] = max(0, floor(b[i] + 0.5)); i += 1);
+  i = 1; loop(max(0, n - 1), j = i; while (j > 0 && b[j - 1] > b[j]) ( t = b[j]; b[j] = b[j - 1]; b[j - 1] = t; j -= 1; ); i += 1);
+  i = 1; j = min(1, n); loop(max(0, n - 1), b[i] > b[j - 1] ? ( b[j] = b[i]; j += 1; ); i += 1);
+  b[64] = j;
+  i = j; loop(SLN - j, b[i] = 0; i += 1);
+);
+function slice_pick(note) local(b, n, k) (
+  sl_fr = -1; sl_to = 0;
+  !sl_on ? 1 : (
+    b = SLM + sl_cur * 72; n = clamp(floor(b[64] + 0.5), 0, SLN);
+    k = sl_req >= 0 ? sl_req : note - SL_KEY0;
+    k >= 0 && k < n && src_n > 0 ? ( sl_fr = clamp(floor(b[k] + 0.5), 0, src_n - 1); sl_to = k + 1 < n ? clamp(floor(b[k + 1] + 0.5), 0, src_n) : 0; 1; ) : 0;
+  );
+);
 function voice_start(vi, note, vel, glideFrom) local(v, N, sn, g, semis0) (
   v = vbase(vi);
   v[F_NOTE] = note;
@@ -2766,7 +2805,10 @@ function voice_start(vi, note, vel, glideFrom) local(v, N, sn, g, semis0) (
   sn = min(tbx_start >= 0 ? tbx_start : clamp(p_start, 0, 1), maxStartNorm(N, p_loopOn, p_ls, p_le));   // (the TABLE's X: another start)
   v[F_POS] = v[F_A] = sn * max(0, N - 1);
   v[F_XEND] = tbx_len > 0 ? v[F_POS] + tbx_len * max(0, N - 1) : 0;   // (the TABLE's X length: released there)
+  v[F_SLC] = sl_fr >= 0; v[F_SLE] = 0; v[F_SLG] = 1;
+  v[F_SLC] ? ( v[F_POS] = v[F_A] = sl_fr; v[F_SLE] = sl_to; );   // (SLICE: from its marker, to the next one)
   v[F_GLIDE] = (p_glide > 0.5 && glideFrom == glideFrom && glideFrom > -1000) ? f32(glideFrom - note) : 0;
+  v[F_SLC] ? v[F_GLIDE] = 0;   // (slices are all at one pitch: nothing to glide between)
   v[F_GLD0] = 0; v[F_GLCF] = -1; v[F_GLIDE] != 0 && (p_gmode || p_gscaled) ? glide_set(v, v[F_GLIDE]);
   v[F_PST] = 1; v[F_PLV] = 0; v[F_PP] = 0; v[F_PL0] = 0; v[F_PHC] = 0;
   v[F_LFO] = 0; v[F_VIBT] = 0; v[F_INIT] = 0; v[F_LOFS] = 0; v[F_NLOF] = 0;
@@ -2774,6 +2816,7 @@ function voice_start(vi, note, vel, glideFrom) local(v, N, sn, g, semis0) (
   v[F_FIRST] = 1; v[F_SDONE] = 0; v[F_SPAWN] = 0; v[F_LARMED] = 0;
   v[F_EINIT] = 0; v[F_EDONE] = 0; v[F_SPI] = 0;
   semis0 = f32(f32(note - p_root) + p_semis) + uni_ofs;
+  v[F_SLC] ? semis0 = p_semis + uni_ofs;
   v[F_LPCH] = D_LPC && semis0 >= 6 && refPeriod >= 0.0033 * src_sr;
   adsr_set(v, p_att, p_dec, p_sus, p_rel);
   v[F_ASTAGE] = 0; v[F_ALEVEL] = 0;
@@ -2885,7 +2928,7 @@ function lw_score(a, b, M) local(xy, yy) (
   xy / sqrt(max(yy, 0.000000000000000000000001));
 );
 function loop_spawn(vi, r, k, lpA) local(v, sst, Hs, Ac, c, cn, M, tol, a0, b0, bi, br, lag, st, sc, s0, s2, den, d, slot, gi, gs, N, ea, eb, T, lo, hi, md, ag, fo) (
-  v = vbase(vi); N = src_n;
+  v = vbase(vi); N = slice_lim(v);
   sst = r * k; Hs = lw_hs;
   Ac = v[F_A] + v[F_NCT] * k;
   lpA ? ( while (Ac >= lp_e) ( Ac -= lp_len; ); );
@@ -2980,7 +3023,7 @@ function sp_tables() local(i, n, dl, sr, si, w2) (
 );
 function sp_at(d, u) local(x, w2) (
   sp_lpA && u >= lp_e ? u -= lp_len * floor((u - lp_s) / lp_len);
-  x = u >= 0 && u < src_n ? d[u] : 0;
+  x = u >= 0 && u < sp_lim ? d[u] : 0;
   sp_lpA && u >= lp_e - lp_xf ? (
     w2 = crossW2((u - (lp_e - lp_xf)) / lp_xf);
     x = x * (1 - w2) + (u - lp_len >= 0 ? d[u - lp_len] : 0) * w2;
@@ -2990,7 +3033,7 @@ function sp_at(d, u) local(x, w2) (
 // a frame of both channels as one complex signal (left + i right), windowed, its middle at index 0
 function sp_fill(buf, c) local(u, n, m, w) (
   u = c - SPNH; n = 0;
-  (!sp_lpA || u + SPN < lp_e - lp_xf) && u >= 0 && u + SPN <= src_n ? (
+  (!sp_lpA || u + SPN < lp_e - lp_xf) && u >= 0 && u + SPN <= sp_lim ? (
     loop(SPN, m = 2 * ((n + SPNH) & SPM); w = SPWIN[n]; buf[m] = D_C0[u + n] * w; buf[m + 1] = D_C1[u + n] * w; n += 1);
   ) : (
     loop(SPN, m = 2 * ((n + SPNH) & SPM); w = SPWIN[n]; buf[m] = sp_at(D_C0, u + n) * w; buf[m + 1] = sp_at(D_C1, u + n) * w; n += 1);
@@ -3184,7 +3227,7 @@ function spec_start(vi, pos) local(v, RL) (
 );
 // the next output sample (sp_l, sp_r); 0 once the last frame has played
 function spec_tick(vi, r) local(v, beta, ph, J, RL, RR, idx) (
-  v = vbase(vi); beta = r * vr_k;
+  v = vbase(vi); beta = r * vr_k; sp_lim = slice_lim(v);   // (sp_lim: where the sample ends for this voice's frames)
   !v[F_SPI] ? spec_start(vi, v[F_A]);
   v[F_SPI] == 1 ? (
     // the frames over the first sample (their windows start at ph - J SPHA > -SPN), the oldest first; ph staggers the
@@ -3197,7 +3240,7 @@ function spec_tick(vi, r) local(v, beta, ph, J, RL, RR, idx) (
   );
   v[F_SEND] < 0 ? (
     v[F_SCT] <= 0 ? (
-      !(lp_active && v[F_SLW]) && floor(v[F_SU]) - SPNH >= src_n ? v[F_SEND] = SPN : ( sp_hop(vi, 0, beta); v[F_SCT] = SPHA; );
+      !(lp_active && v[F_SLW]) && floor(v[F_SU]) - SPNH >= sp_lim ? v[F_SEND] = SPN : ( sp_hop(vi, 0, beta); v[F_SCT] = SPHA; );
     );
     v[F_SCT] -= 1;
   );
@@ -3236,7 +3279,7 @@ function eng_spawn(vi, r, lpA) local(v, N, adv, ac, slot, gi, gs, i0, i1, inear,
                                     span, per, phi, rep, pe, wn, b, ib, T, wc, sgn, j, off, slotT, q, w, Tin, rEff, Tbase, minHop, Tout,
                                     hlU, hrU, S, I, sw, sc, tcq, nm) (
   v = vbase(vi);
-  N = src_n; nm = mkn();
+  N = slice_lim(v); nm = mkn();
   adv = p_speed ? 1 : r;
   ac = v[F_EA] + v[F_ENC] * adv;
   lpA ? ( while (ac >= lp_e) ( ac -= lp_len; ); );
@@ -3345,7 +3388,7 @@ function lat_proc(st, kk, P, e, vfield, v) local(f, m, y) (
 function eng_step(vi, r) local(v, N, lpA, guard, living, gi, gs, x, w, sl, sr, q, sp, tl, tr, wg, el, er, es, kA, kB, ta, wq, i, P, st, res, ek, eb) (
   v = vbase(vi);
   eng_l = eng_r = 0;
-  N = src_n;
+  N = slice_lim(v);
   res = 1;
   N < 4 || !D_LPC ? res = 0 : (
     lp_active && !v[F_EARMED] && v[F_EA] < lp_e ? v[F_EARMED] = 1;
@@ -3520,7 +3563,7 @@ function gr_length() local(hop) (
 // one grain from offset o0 to the end of the voice's block (or its own end) into ACCL / ACCR; 1 when it has ended
 // (uses gb_sw, gb_wsh, gb_xs set by gr_tick)
 function gr_render(vi, gs, o0) local(N, sp, st, wp, i1, i2, k0, k1, pl, pr, age, len, al, ar, cnt, s2, t, i, f, w, a, b, x, xf, sp2, mono, hh, inv, lo, hi, il, ih, fl, fh, box) (
-  N = src_n; mono = D_C0 == D_C1;
+  N = slice_lim(vbase(vi)); mono = D_C0 == D_C1;
   sp = gs[G_RPOS]; st = gs[G_G]; wp = gs[G_WP]; i1 = gs[G_WI1]; i2 = gs[G_WI2]; k0 = gs[G_KL0]; k1 = gs[G_KL1];
   pl = gs[G_PANL]; pr = gs[G_PANR]; age = gs[G_AGE]; len = gs[G_LEN];
   al = ACCL + vi * 32 + o0; ar = ACCR + vi * 32 + o0;
@@ -3626,7 +3669,7 @@ function gr_spawn(vi, r, k, age0) local(v, len0, len, hop, gi, slot, gs, pos, in
 );
 // one sample of the granular engine -> gr_l, gr_r; 0 when the voice has ended
 function gr_tick(vi, r, k) local(v, N, lpA, living, gs, i, hop, nj, j, o) (
-  v = vbase(vi); N = src_n; gr_l = gr_r = 0;
+  v = vbase(vi); N = slice_lim(v); gr_l = gr_r = 0;
   lp_active && !v[F_LARMED] && v[F_A] < lp_e ? v[F_LARMED] = 1;
   lpA = lp_active && v[F_LARMED];
   lpA && (v[F_A] >= lp_e || v[F_A] < lp_s) ? v[F_A] -= floor((v[F_A] - lp_s) / lp_len) * lp_len;
@@ -3676,7 +3719,7 @@ function mpe_voice(vi) local(t) (
 // one host sample of voice vi -> adds to out_l / out_r
 function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA, w2, p2, nl, nr, ff, living, gi, gs, ag, sp, w, sl, sR, tl, tr, wC, amp, dead, k, ld, ps_ws, ps_d, bt, pv) (
   v = vbase(vi);
-  N = src_n; k = vr_k; dead = 0;
+  N = slice_lim(v); k = vr_k; dead = 0;
   // the C++ voice smooths the bend in 32-bit floats; it settles some float steps away from the target, and that
   // small pitch offset adds up in the read position, so it is copied exactly
   // (MPE: the note's own bend on top of everyone's; none, and the target is the one it always was)
@@ -3711,6 +3754,7 @@ function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA,
     lofs != v[F_LOFS] ? ( lofs -= v[F_LOFS]; v[F_POS] += lofs; v[F_A] += lofs; v[F_EA] += lofs; v[F_SU] += lofs; v[F_LOFS] += lofs; );
   );
   semis = (((((v[F_NOTE] - p_root) + p_semis) + v[F_BEND]) + vib) + v[F_GLIDE]);
+  v[F_SLC] ? semis -= v[F_NOTE] - p_root;   // (SLICE: every key plays the sample's own pitch; PITCH, FINE and the bend move it)
   lfo_pitch != 0 ? semis += lfo_pitch;
   tb_any && v[F_ARP] ? semis += tb_sofs + (tb_reg != 0 ? tbl_drum(v[F_NOTE] + tb_ltsp, tb_reg) : 0);   // (the ARP TABLE's P V L)
   v[F_UON] ? semis += v[F_UOFS];
@@ -3718,12 +3762,22 @@ function voice_tick(vi) local(v, N, lofs, vib, onset, semis, r, env, l, rr, lpA,
   r = 2 ^ (clamp(semis, -72, 72) / 12);
   env = p_emode ? adsr_next_s(v) : adsr_next(v);
   v[F_XEND] > 0 && v[F_GATED] && (v[F_GRN] || v[F_USELP] || vr_spec || vr_useGrains ? v[F_A] : v[F_POS]) >= v[F_XEND] ? voice_release(v);   // (the TABLE's X length)
+  // SLICE: the note is cut at the next marker, whatever the envelope: faded out over the 4 ms before it (the next
+  // slice's first frames are another sound: a release running into them was heard as a click of it). The gain goes
+  // by the place, so it is 0 on the marker at any speed; it never comes back up, and at 0 the voice is over
+  v[F_SLE] > 0 ? (
+    v[F_SLG] = min(v[F_SLG], clamp((v[F_SLE] - (v[F_GRN] || v[F_USELP] || vr_spec || vr_useGrains ? v[F_A] : v[F_POS]))
+      / max(8, 0.004 * srate * k * (vr_useGrains && p_speed ? 1 : r)), 0, 1));
+    v[F_SLG] <= 0 ? v[F_ASTAGE] = 0;
+    env *= v[F_SLG];
+  );
   v[F_ASTAGE] == 0 ? ( v[F_ACT] = 0; dead = 1; ) : (
     l = 0; rr = 0;
     v[F_GSIL] ? 0 : v[F_GRN] ? (
       gv_dens = lfo_gdens != 0 ? clamp(p_gdens + lfo_gdens, 0, 1) : p_gdens; gv_len = lfo_glen != 0 ? clamp(p_glen + lfo_glen, 0, 1) : p_glen;
       gv_wamt = lfo_gwin != 0 ? clamp(p_gwamt + lfo_gwin, 0, 1) : p_gwamt; gv_scan = p_gscan + lfo_gscan;
       gv_ktf = p_glkt ? 2 ^ (-(v[F_NOTE] - p_root + p_semis) / 12) : 1;
+      v[F_SLC] && p_glkt ? gv_ktf = 2 ^ (-p_semis / 12);
       p_gpos >= 0 ? ( v[F_A] = p_gpos * max(0, src_n - 1); v[F_SDONE] = 0; );   // (GRAIN POSITION: the playhead held there)
       gr_tick(vi, r, k) ? ( l = gr_l; rr = gr_r; ) : ( voice_end(vi, v); dead = 1; );
     ) : v[F_USELP] ? (
@@ -3958,13 +4012,14 @@ function legato_copy(s, v) local(k) (
 );
 function note_on(note, vel) local(glideFrom, i, v, slot, best, bestG, g, nu, held) (
   nu = 0; held = -1;
-  smp_ok ? (
+  !slice_pick(note) ? nu = -2;   // (SLICE: a key without a marker plays nothing)
+  smp_ok && nu >= 0 ? (
     glideFrom = -10000;
     has_last ? ( v = last_voice >= 0 ? vbase(last_voice) : -1; glideFrom = (v >= 0 && v[F_ACT]) ? voice_pitch(v) : last_note; );
     // the newest held note (its first voice), for ALWAYS off and LEGATO
     held = -1; best = -1; i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_GATED] && !v[F_PREVIEW] && v[F_ULEAD] == i && v[F_SERIAL] > best ? ( held = i; best = v[F_SERIAL]; ); i += 1);
     !p_galways && held < 0 ? glideFrom = -10000;   // (ALWAYS off: a glide only while a key is held)
-    p_mono && p_legato && held >= 0 ? (
+    p_mono && p_legato && held >= 0 && sl_fr < 0 ? (   // (a slice is a new note, never a held one retuned)
       // mono LEGATO (Serum 2): the held note takes the new pitch; its envelopes and LFOs go on
       g = held >= 0 ? voice_pitch(vbase(held)) : 0;
       i = 0; loop(NV, v = vbase(i); v[F_ACT] && v[F_ULEAD] == held ? ( v[F_NOTE] = note; glide_set(v, p_glide > 0.5 ? f32(g - note) : 0);
@@ -4003,6 +4058,7 @@ function note_on(note, vel) local(glideFrom, i, v, slot, best, bestG, g, nu, hel
     uni_k = 0; uni_ofs = 0;
     last_note = note; has_last = 1;
   );
+  sl_fr = -1; sl_to = 0;
 );
 // ---- arpeggiator (Serum 2 User Guide p.244-266). 12 slots (ARPS, 48 settings each); ARP SLOT picks the one playing,
 // and while ARP is on the keys of the trigger octave (the lowest MIDI octave by default) launch slots (p.264, 266).
@@ -4801,6 +4857,15 @@ function g_draw_switch(k) local(b, t, cx, dk, off) (
   g_col(off ? C_DKAX : dk ? C_PLATE : C_INK); g_font(11, 0); g_text(b[3], g_sw_x0, g_ty - 4, g_tx - 6 - g_sw_x0, 24, 2);
 );
 
+// SLICE: the LOOP switch of RANGE does nothing while the SLICE tab is on: a veil of the plate's colour over it (the
+// switch on the canvas, its name on the window in the second pass), as a knob that does nothing is drawn dim
+function g_sl_veil() (
+  sl_on && g_sshown(1) ? (
+    g_swgeo(1);
+    g_pass == 0 ? ( g_colA(C_PLATE, 0.62); gfx_rect(SX(g_tx - 2), SY(g_ty - 2), SL(35.5), SL(21.5), 1); gfx_a = 1; )
+    : ( gfx_dest = -1; g_colA(C_PLATE, 0.62); gfx_rect(floor(SX(g_sw_x0 - 2)), floor(SY(g_ty - 4)), ceil(SL(g_tx - 4 - g_sw_x0 + 2)), ceil(SL(24)), 1); gfx_a = 1; gfx_dest = 13; );
+  );
+);
 // ---- buttons: 0 Open Sample, 1 Auto Root, 2 keyboard, 3 options, 4 MOD (the second page) ----
 function g_btn_rect(i) (
   i == 0 ? ( g_bx = 488; g_by = 366; g_bw = 82; g_bh = 24; ) : i == 1 ? ( g_bx = 530; g_by = 572; g_bw = 92; g_bh = 24; )
@@ -5179,18 +5244,18 @@ function g_draw_page2() (
 // from the sample itself at every zoom, a pixel column at a time: from a pyramid of peaks (g_pk_step) while a column
 // holds many frames, from the frames themselves once it holds few (each a dot when they stand apart).
 G_WX = 12; G_WY = 12; G_WW = 1128; G_WH = 248;
-G_VW = 183 * 6;                 // the view's width on the screen (from x = 15)
+G_VX = 36; G_VW = 1077;         // the view on the screen: its left edge, its width (15 and 1098 until 2026-12-24: the tabs stand left of it)
 G_RY = 28;                      // the ruler's line; the flags stand on it
 G_TKY = 43; G_TKH = 176;          // the track: top, height
 G_VZK = log(2) / 20;            // a drag of 20 doubles (or halves) the zoom
 g_vz < 1 ? ( g_vz = 1; g_v0 = 0; );    // the view: zoom (1 = the whole sample), left edge (0..1 of the sample)
 function g_vzmax() ( max(1, src_n / 140); );                      // (zoomed in all the way a frame is about 8 wide)
-function g_wxof(n) ( 15 + (n - g_v0) * g_vz * G_VW; );            // screen-local x of a 0..1 position (it may lie off the screen)
-function g_wraw(x) ( g_v0 + (x - 15) / (G_VW * g_vz); );          // the position at a screen-local x
+function g_wxof(n) ( G_VX + (n - g_v0) * g_vz * G_VW; );            // screen-local x of a 0..1 position (it may lie off the screen)
+function g_wraw(x) ( g_v0 + (x - G_VX) / (G_VW * g_vz); );          // the position at a screen-local x
 function g_wnorm(x) ( clamp(g_wraw(x), 0, 1); );
-function g_wvis(x) ( x >= 14.5 && x <= 15.5 + G_VW; );            // a marker at x is on the screen
+function g_wvis(x) ( x >= G_VX - 0.5 && x <= G_VX + 0.5 + G_VW; );            // a marker at x is on the screen
 // the view at zoom z with the position n under the screen-local x
-function g_vset(z, n, x) ( g_vz = clamp(z, 1, g_vzmax()); g_v0 = clamp(n - (x - 15) / (G_VW * g_vz), 0, 1 - 1 / g_vz); );
+function g_vset(z, n, x) ( g_vz = clamp(z, 1, g_vzmax()); g_v0 = clamp(n - (x - G_VX) / (G_VW * g_vz), 0, 1 - 1 / g_vz); );
 // the decimals a time needs at this zoom (a unit of the screen is told apart), and a time (seconds) with dec decimals -> #g_tf
 function g_tdec() ( src_sr > 0 && src_n > 0 ? clamp(ceil(-log10(src_n / src_sr / (G_VW * g_vz))), 1, 5) : 1; );
 function g_tfmt(t, dec) (
@@ -5265,16 +5330,183 @@ function g_flags() local(i, j, t, prev, lim, a) (
   // stable sort by x (3 items)
   i = 1; loop(2, j = i; while (j > 0 && G_FL[(j - 1) * 3 + 1] > G_FL[j * 3 + 1]) (
       a = 0; loop(3, t = G_FL[(j - 1) * 3 + a]; G_FL[(j - 1) * 3 + a] = G_FL[j * 3 + a]; G_FL[j * 3 + a] = t; a += 1); j -= 1; ); i += 1);
-  prev = 15 - 19.5;
+  prev = G_VX - 19.5;
   i = 0; loop(3, G_FL[i * 3 + 2] = max(G_FL[i * 3 + 1], prev + 19.5); prev = G_FL[i * 3 + 2]; i += 1);
-  lim = 15 + G_VW;
+  lim = G_VX + G_VW;
   i = 2; loop(3, G_FL[i * 3 + 2] = min(G_FL[i * 3 + 2], lim); lim = G_FL[i * 3 + 2] - 19.5; i -= 1);
 );
-function g_flagcx(mk) local(i, r) ( g_flags(); r = 15; i = 0; loop(3, G_FL[i * 3] == mk ? r = G_FL[i * 3 + 2]; i += 1); r; );
+function g_flagcx(mk) local(i, r) ( g_flags(); r = G_VX; i = 0; loop(3, G_FL[i * 3] == mk ? r = G_FL[i * 3 + 2]; i += 1); r; );
+// the column edge (a pixel of the layer) nearest to the screen-local x
+function g_wcol(x) ( floor(SX(x) / g_wcw + 0.5) * g_wcw; );
+// ---- SLICE (2026-12-24): the sample view's two tabs, at the screen's left end. RANGE: START and the loop, the keys
+// play the sample at their pitch. SLICE: markers, and the keys from middle C up play one each (slice_pick). The
+// markers are frames of the sample in the order they stand (SLM, see @init): a line each on the track and a flag with
+// its number on the ruler; the sample lies on the track as a clip a slice. An edit goes into the copy the audio is not
+// reading, then the two change places.
+G_STABX = 5; G_STABW = 21; G_STABY = 8; G_STABH = 105; G_STABG = 3;      // the tabs: left, width, the first one's top, a tab's height, the gap
+function g_tabhit(x, y) ( x >= G_STABX && x < G_STABX + G_STABW && y >= G_STABY && y < G_STABY + 2 * G_STABH + G_STABG ? (y < G_STABY + G_STABH + G_STABG / 2 ? 5 : 6) : 0; );
+function g_sl_tab(on) ( on = on ? 1 : 0; (sl_on ? 1 : 0) != on ? ( sl_on = on; g_cv_dirty = 1; g_wave_dirty = 1; g_notify(on ? "TAB = SLICE" : "TAB = RANGE"); ); );
+function g_sln() ( slice_count(); );
+function g_slgap() ( max(1, min(64, floor(src_n / 256))); );     // two markers stand this many frames apart at least
+function g_sl_col(i) ( i % 2 ? C_ONC : C_SCRAZ; );               // a slice's colour: two, in turn
+function g_sl_edit() local(a, b, i) ( a = SLM + sl_cur * 72; b = SLM + (1 - sl_cur) * 72; i = 0; loop(72, b[i] = a[i]; i += 1); b; );
+function g_sl_commit() ( sl_cur = 1 - sl_cur; g_cv_dirty = 1; g_wave_dirty = 1; );
+// a marker at the frame fr -> its number (the one already standing there, if one does), -1 when there is no room
+function g_sl_add(fr) local(b, n, i, k, gap) (
+  b = g_sl_edit(); n = g_sln(); gap = g_slgap(); fr = clamp(floor(fr + 0.5), 0, max(0, src_n - 1));
+  k = -1; i = 0; loop(n, abs(b[i] - fr) < gap ? k = i; i += 1);
+  k >= 0 ? k : n >= SLN ? -1 : (
+    i = n; while (i > 0 && b[i - 1] > fr) ( b[i] = b[i - 1]; i -= 1; );
+    b[i] = fr; b[64] = n + 1; g_sl_commit(); i;
+  );
+);
+function g_sl_del(k) local(b, n, i) (
+  n = g_sln();
+  k >= 0 && k < n ? ( b = g_sl_edit(); i = k; loop(n - 1 - k, b[i] = b[i + 1]; i += 1); b[n - 1] = 0; b[64] = n - 1; g_sl_commit(); );
+);
+// a marker moved: it stops before its neighbours, so the slices keep their order (and their keys)
+function g_sl_move(k, fr) local(b, n, lo, hi, gap) (
+  b = SLM + sl_cur * 72; n = g_sln(); gap = g_slgap();
+  k >= 0 && k < n ? (
+    lo = k > 0 ? b[k - 1] + gap : 0; hi = k + 1 < n ? b[k + 1] - gap : src_n - 1;
+    fr = clamp(floor(fr + 0.5), lo, hi);
+    lo <= hi && fr != b[k] ? ( b = g_sl_edit(); b[k] = fr; g_sl_commit(); );
+  );
+);
+function g_sl_sig() local(b, n, i, t) ( b = SLM + sl_cur * 72; n = g_sln(); t = (sl_on ? 3 : 0) + sl_cur + n * 7; i = 0; loop(n, t += b[i] * (i + 1); i += 1); t; );
+// where the markers are on the screen -> G_SLF (per marker: its line's x; its flag's x, -1000 when the marker is off
+// the screen). The flags are pushed apart (19.5) and kept on the screen, as S, L and R are; when there are more than
+// the ruler holds, each stands on its line, one over the other.
+// (len, not N: EEL names ignore case, N is n. With N the count became the sample's length, and the loops ran over it)
+function g_sl_flags() local(b, n, i, x, nv, prev, lim, len) (
+  b = SLM + sl_cur * 72; n = g_sln(); len = max(1, src_n); nv = 0;
+  i = 0; loop(n, x = g_wxof(b[i] / len); G_SLF[i * 2] = x; g_wvis(x) ? ( G_SLF[i * 2 + 1] = x; nv += 1; ) : G_SLF[i * 2 + 1] = -1000; i += 1);
+  g_sl_crowd = nv * 19.5 > G_VW + 19.5;
+  !g_sl_crowd ? (
+    prev = G_VX - 19.5;
+    i = 0; loop(n, G_SLF[i * 2 + 1] > -999 ? ( G_SLF[i * 2 + 1] = max(G_SLF[i * 2 + 1], prev + 19.5); prev = G_SLF[i * 2 + 1]; ); i += 1);
+    lim = G_VX + G_VW;
+    i = n - 1; loop(n, G_SLF[i * 2 + 1] > -999 ? ( G_SLF[i * 2 + 1] = min(G_SLF[i * 2 + 1], lim); lim = G_SLF[i * 2 + 1] - 19.5; ); i -= 1);
+  );
+);
+// the marker a press here takes hold of -> g_slh (-1 none), g_slflag (1: by its flag)
+function g_sl_hit(x, y) local(n, i, d, bd) (
+  g_sl_flags(); n = g_sln(); g_slh = -1; g_slflag = 0;
+  y >= G_RY - 21 && y <= G_RY - 2 ? (
+    bd = 10.01; i = 0; loop(n, d = abs(x - G_SLF[i * 2 + 1]); d <= bd ? ( bd = d; g_slh = i; g_slflag = 1; ); i += 1);
+  ) : y >= G_RY + 8 && y <= G_TKY + G_TKH + 2 ? (
+    bd = 5; i = 0; loop(n, d = abs(x - G_SLF[i * 2]); d < bd && g_wvis(G_SLF[i * 2]) ? ( bd = d; g_slh = i; ); i += 1);
+  );
+  g_slh >= 0;
+);
+// the slices as clips on the track (the layer's columns g_wpA .. g_wpB): grey up to the first marker (no key plays
+// it), then a clip a slice -> G_SLP, the markers' columns (g_wcode colours the waveform by them)
+function g_sl_clips(ty0, ty1, ts) local(n, i, q0, q1, col) (
+  n = g_sln(); g_wsn = n;
+  i = 0; loop(n, G_SLP[i] = clamp(g_wcol(G_SLF[i * 2]), g_wpA, g_wpB); i += 1);
+  i = 0; loop(n + 1,
+    q0 = i == 0 ? g_wpA : G_SLP[i - 1]; q1 = i < n ? G_SLP[i] : g_wpB;
+    q1 > q0 ? (
+      col = i == 0 ? C_SCRDIS : g_sl_col(i - 1);
+      g_mix(C_SCR, col, i == 0 ? 0.09 : 0.17); gfx_rect(q0, ty0 + ts, q1 - q0, ty1 - ty0 - ts, 1);
+      i == 0 ? g_mix(C_SCR, col, 0.5) : g_col(col); gfx_rect(q0, ty0, q1 - q0, ts, 1);
+    );
+    i += 1);
+);
+// the markers on the still layer: a line each, then the flags (the numbers: g_sl_texts)
+function g_sl_marks(by, lineB) local(n, i, f, cxx) (
+  n = g_sln();
+  i = 0; loop(n, f = G_SLF[i * 2];
+    g_wvis(f) ? (
+      g_colA(C_SCR, 0.5); gfx_rect(SX(f - 2), SY(by + 7), SL(4), SL(lineB - by - 7), 1);
+      g_col(g_sl_col(i)); gfx_rect(SX(f - 1), SY(by + 7), max(1, SL(2)), SL(lineB - by - 7), 1);
+    );
+    i += 1);
+  i = 0; loop(n, f = G_SLF[i * 2]; cxx = G_SLF[i * 2 + 1];
+    cxx > -999 ? (
+      g_col(g_sl_col(i)); gfx_rect(SX(f - 1), SY(by - 3), SL(2), SL(10), 1);
+      abs(cxx - f) > 0.5 ? g_line(SX(f), SY(by - 3), SX(cxx), SY(by - 5), SL(2));
+      g_sl_crowd ? ( g_col(C_SCR); g_fillrr(SX(cxx - 10), SY(by - 20), SL(20), SL(17), SL(5)); g_col(g_sl_col(i)); );   // (one over the other: an edge between them)
+      g_fillrr(SX(cxx - 9), SY(by - 19), SL(18), SL(15), SL(4));
+    );
+    i += 1);
+);
+function g_sl_strip() local(b, n, i, len) (
+  b = SLM + sl_cur * 72; n = g_sln(); len = max(1, src_n);
+  i = 0; loop(n, g_col(g_sl_col(i)); gfx_rect(SX(G_VX + b[i] / len * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1); i += 1);
+);
+// the flags' numbers (second pass). A flag another one covers shows none.
+function g_sl_texts() local(n, i, j, cxx, by, nx) (
+  g_sl_flags(); n = g_sln(); by = G_WY + G_RY;
+  g_font(10, 0); g_col(C_FLAGINK);
+  i = 0; loop(n, cxx = G_SLF[i * 2 + 1];
+    cxx > -999 ? (
+      nx = 100000; j = i + 1; while (j < n && nx > 99999) ( G_SLF[j * 2 + 1] > -999 ? nx = G_SLF[j * 2 + 1]; j += 1; );
+      nx - cxx >= 17 ? ( sprintf(#g_c, "%d", i + 1); g_text(#g_c, G_WX + cxx - 9, by - 19, 18, 15, 1); );
+    );
+    i += 1);
+);
+// the tabs on the still layer (screen-local), and their names: turned a quarter to the left, so they read upwards.
+// gfx has no turned text: each name is drawn into image 16 on its tab's face and copied into image 17 a pixel at a
+// time (four pictures: two names, picked or not), made again when the font's size changes.
+function g_tab_face(on) ( on ? g_col(C_SCRAZ) : g_mix(C_SCR, C_SCRDIS, 0.14); );
+function g_tab_one(k, hot) local(y) (
+  y = G_STABY + k * (G_STABH + G_STABG);
+  (sl_on ? 1 : 0) == k ? ( g_tab_face(1); g_fillrr(SX(G_STABX), SY(y), SL(G_STABW), SL(G_STABH), SL(5)); )
+  : ( g_col(hot ? C_SCRINK : C_SCRDOT); g_fillrr(SX(G_STABX), SY(y), SL(G_STABW), SL(G_STABH), SL(5));
+      g_tab_face(0); g_fillrr(SX(G_STABX + 1), SY(y + 1), SL(G_STABW - 2), SL(G_STABH - 2), SL(4)); );
+);
+function g_draw_tabs() ( g_tab_one(0, 0); g_tab_one(1, 0); );
+function g_tab_labels() local(k, on, w, h, i, x, y, r, g, b, tx, ty) (
+  g_font(10, 1); g_capm();
+  g_tabkey != g_fk ? (
+    g_tabkey = g_fk;
+    gfx_measurestr("RANGE", w, h); g_tab_w0 = ceil(w); gfx_measurestr("SLICE", w, h); g_tab_w1 = ceil(w); g_tab_h = ceil(h);
+    gfx_setimgdim(17, 0, 0); gfx_setimgdim(17, g_tab_h * 4, max(g_tab_w0, g_tab_w1));
+    gfx_a = 1; gfx_mode = 0;
+    i = 0; loop(4, k = floor(i / 2); on = i % 2; w = k ? g_tab_w1 : g_tab_w0;
+      gfx_setimgdim(16, 0, 0); gfx_setimgdim(16, w, g_tab_h); gfx_dest = 16;
+      g_tab_face(on); gfx_rect(0, 0, w, g_tab_h, 1);
+      g_col(on ? C_FLAGINK : C_RUL); gfx_x = 0; gfx_y = 0; gfx_drawstr(k ? "SLICE" : "RANGE");
+      y = 0; loop(g_tab_h, x = 0; loop(w,
+          gfx_dest = 16; gfx_x = x; gfx_y = y; gfx_getpixel(r, g, b);
+          gfx_dest = 17; gfx_x = i * g_tab_h + y; gfx_y = w - 1 - x; gfx_setpixel(r, g, b);
+          x += 1); y += 1);
+      i += 1);
+  );
+  k = 0; loop(2, on = (sl_on ? 1 : 0) == k; w = k ? g_tab_w1 : g_tab_w0; i = k * 2 + on;
+    tx = floor(SX(G_WX + G_STABX + G_STABW / 2) - (g_cap0 + g_cap1 + 1) / 2 + 0.5);
+    ty = floor(SY(G_WY + G_STABY + k * (G_STABH + G_STABG) + G_STABH / 2) - w / 2 + 0.5);
+    gfx_dest = -1; gfx_a = 1; gfx_mode = 0; gfx_blit(17, 1, 0, i * g_tab_h, 0, g_tab_h, w, tx, ty, g_tab_h, w);
+    k += 1);
+  gfx_dest = 13;
+);
+// what moves on the tabs and the slices' flags: the tab under the pointer, the flag under it or in the hand
+function g_sl_dyn() local(k, i, cxx, by) (
+  !g_press && (g_hover == 405 || g_hover == 406) && (g_hover == 406) != (sl_on > 0) ? (
+    g_ox_s = g_ox; g_oy_s = g_oy; g_ox = SX(G_WX); g_oy = SY(G_WY); g_tab_one(g_hover - 405, 1); g_ox = g_ox_s; g_oy = g_oy_s;
+  );
+  sl_on && smp_ok && src_n > 0 ? (
+    i = g_press == 407 ? g_sli : !g_press && g_hover == 407 ? g_slh : -1;
+    i >= 0 && i < g_sln() ? (
+      g_sl_flags(); cxx = G_WX + G_SLF[i * 2 + 1]; by = G_WY + G_RY;
+      cxx > -900 ? ( g_col(C_SCRINK); g_fillrr(SX(cxx - 10.5), SY(by - 20.5), SL(21), SL(18), SL(5.5));
+                    g_col(g_sl_col(i)); g_fillrr(SX(cxx - 9), SY(by - 19), SL(18), SL(15), SL(4)); );
+    );
+  );
+);
+// which clip the layer's column p lies in: 0 before START (or the first slice), 1 from there, 2 the loop, 3 every
+// second slice (g_wsk: where the last column was, so a row of columns is told in one pass)
+function g_wcode(p) (
+  sl_on ? ( while (g_wsk < g_wsn && p >= G_SLP[g_wsk]) ( g_wsk += 1; ); g_wsk == 0 ? 0 : g_wsk % 2 ? 1 : 3; )
+  : p < g_wpS ? 0 : p >= g_wpL && p < g_wpE ? 2 : 1;
+);
 // what a press here takes hold of (screen-local): 0 the waveform (the view), 1 Start, 2 loop start, 3 loop end (by
-// its flag, or by its line on the track), 4 the strip under the track that shows where the view is
+// its flag, or by its line on the track), 4 the strip under the track that shows where the view is, 5 / 6 the RANGE
+// / SLICE tab, 7 a slice's marker (which: g_slh). With the SLICE tab on, S, L and R are not there.
 function g_whit(x, y) local(i, best, bd, d, xs0, xs1, xs2, hit) (
-  g_flags(); hit = 0;
+  g_flags(); hit = g_tabhit(x, y);
+  !hit && sl_on ? hit = g_sl_hit(x, y) ? 7 : -1;
   i = 0; loop(3, x >= G_FL[i * 3 + 2] - 10 && x <= G_FL[i * 3 + 2] + 10 && y >= G_RY - 21 && y <= G_RY - 2 && !hit ? hit = G_FL[i * 3]; i += 1);
   hit == 0 && y >= G_RY + 8 && y <= G_TKY + G_TKH + 2 ? (
     xs0 = g_wxof(g_effstart()); xs1 = g_wxof(g_loopLo()); xs2 = g_wxof(g_loopHi());
@@ -5285,11 +5517,9 @@ function g_whit(x, y) local(i, best, bd, d, xs0, xs1, xs2, hit) (
     d = abs(x - xs0); d < bd && g_wvis(xs0) ? ( bd = d; best = 1; );
     hit = best;
   );
-  hit == 0 && g_vz > 1.0001 && y > G_TKY + G_TKH + 2 && y <= G_TKY + G_TKH + 9 && x >= 11 && x <= 19 + G_VW ? hit = 4;
-  hit;
+  hit <= 0 && g_vz > 1.0001 && y > G_TKY + G_TKH + 2 && y <= G_TKY + G_TKH + 9 && x >= G_VX - 4 && x <= G_VX + 4 + G_VW ? hit = 4;
+  max(0, hit);
 );
-// the column edge (a pixel of the layer) nearest to the screen-local x
-function g_wcol(x) ( floor(SX(x) / g_wcw + 0.5) * g_wcw; );
 // One channel's waveform on the columns g_wpA .. g_wpB of the layer: d its frames, pb its peaks; mid the middle line,
 // full the height of the loudest frame, half the lane's half height (screen-local units). A column's bar spans what
 // the sample does within it, and reaches the last column's bar, so the line never breaks.
@@ -5298,16 +5528,16 @@ function g_wave_lane(d, pb, mid, full, half) local(N, cw, sppx, spp, sA, p, a, b
   N = src_n; cw = g_wcw;
   sppx = N / (g_sc * G_VW * g_vz);                              // frames a pixel of the layer
   spp = sppx * cw;                                              // ... a column
-  sA = (g_v0 - (g_ox / g_sc + 15) / (G_VW * g_vz)) * N;         // the frame at pixel 0
+  sA = (g_v0 - (g_ox / g_sc + G_VX) / (G_VW * g_vz)) * N;         // the frame at pixel 0
   // 2: from the peaks (the level whose blocks are at most half a column), 1: from the frames, 0: the 184 peaks
   mode = spp >= 32 ? (g_pk_ok ? 2 : 0) : 1;
   mode == 2 ? ( lv = 0; while (lv + 1 < g_pk_nl && 16 * (4 ^ (lv + 1)) <= spp / 2) ( lv += 1; ); blk = 16 * (4 ^ lv); q = pb + PKL[lv * 2]; np = PKL[lv * 2 + 1]; );
   amp = SL(full) / (mode == 0 ? 1 : g_pk_ok ? g_pk_peak : max(D_PEAK, 0.000001));
   ymid = SY(mid); ymin = floor(SY(mid - half) + 0.5); ymax = floor(SY(mid + half) + 0.5); minh = SL(0.6);
-  p = g_wpA; was = -1; first = 1;
+  p = g_wpA; was = -1; first = 1; g_wsk = 0;
   loop((g_wpB - g_wpA) / cw,
-    code = p < g_wpS ? 0 : p >= g_wpL && p < g_wpE ? 2 : 1;
-    code != was ? ( was = code; code == 0 ? g_mix(C_SCR, C_SCRDIS, 0.55) : g_mix(C_SCR, code == 2 ? C_YEL : C_SCRAZ, 0.66); );
+    code = g_wcode(p);
+    code != was ? ( was = code; code == 0 ? g_mix(C_SCR, C_SCRDIS, 0.55) : g_mix(C_SCR, code == 2 ? C_YEL : code == 3 ? C_ONC : C_SCRAZ, 0.66); );
     a = sA + p * sppx; b = a + spp;
     mode == 2 ? (
       i0 = clamp(floor(a / blk), 0, np - 1); i1 = clamp(floor(b / blk), i0, np - 1);
@@ -5334,12 +5564,12 @@ function g_wave_lane(d, pb, mid, full, half) local(N, cw, sppx, spp, sA, p, a, b
   // frames that stand apart: a dot each
   ups = G_VW * g_vz / N;
   ups >= 5 ? (
-    i = max(0, ceil(g_wraw(15) * N)); j = min(N - 1, floor(g_wraw(15 + G_VW) * N));
-    r = SL(min(2.2, 1 + ups * 0.1)); was = -1;
+    i = max(0, ceil(g_wraw(G_VX) * N)); j = min(N - 1, floor(g_wraw(G_VX + G_VW) * N));
+    r = SL(min(2.2, 1 + ups * 0.1)); was = -1; g_wsk = 0;
     loop(j - i + 1,
       p = SX(g_wxof(i / N));
-      code = p < g_wpS ? 0 : p >= g_wpL && p < g_wpE ? 2 : 1;
-      code != was ? ( was = code; code == 0 ? g_mix(C_SCR, C_SCRDIS, 0.8) : g_col(code == 2 ? C_YEL : C_SCRAZ); );
+      code = g_wcode(p);
+      code != was ? ( was = code; code == 0 ? g_mix(C_SCR, C_SCRDIS, 0.8) : g_col(code == 2 ? C_YEL : code == 3 ? C_ONC : C_SCRAZ); );
       gfx_circle(p, clamp(ymid - d[i] * amp, ymin, ymax), r, 1, 1);
       i += 1);
   );
@@ -5363,22 +5593,26 @@ function g_wave_still() local(dest0, iw, ih, ox, oy, key, N, i, k, f, mk, cxx, b
   g_gridkey != key || g_grid_w != iw || g_grid_h != ih ? (
     gfx_setimgdim(18, 0, 0); gfx_setimgdim(18, iw, ih); gfx_dest = 18;   // (0 x 0 first: emptied, no old picture)
     gfx_x = 0; gfx_y = 0; gfx_blit(10, 1, 0, (g_wpx0 - g_ox_s) * g_bgsc / g_sc, (g_wpy0 - g_oy_s) * g_bgsc / g_sc, iw * g_bgsc / g_sc, ih * g_bgsc / g_sc, 0, 0, iw, ih);
-    g_col(C_TRK); g_fillrr(SX(11), SY(G_TKY), SL(G_VW + 8), SL(G_TKH), SL(4));
+    g_col(C_TRK); g_fillrr(SX(G_VX - 4), SY(G_TKY), SL(G_VW + 8), SL(G_TKH), SL(4));
     g_gridkey = key; g_grid_w = iw; g_grid_h = ih;
   );
   gfx_setimgdim(11, iw, ih); gfx_dest = 11;
   gfx_x = 0; gfx_y = 0; gfx_blit(18, 1, 0);
+  !g_ovw ? g_draw_tabs();
   smp_ok && src_n > 0 ? (
     N = src_n; sec = N / src_sr;
     nS = g_effstart(); nL = g_loopLo(); nE = g_loopHi(); lp = slider8 > 0.5;
-    xa = max(15, g_wxof(0)); xb = min(15 + G_VW, g_wxof(1));        // the sample's part on the screen
+    xa = max(G_VX, g_wxof(0)); xb = min(G_VX + G_VW, g_wxof(1));        // the sample's part on the screen
     xS = g_wxof(nS); xL = g_wxof(nL); xE = g_wxof(nE);
+    // (SLICE: no START and no loop; the ruler is grey up to the first marker)
+    sl_on ? ( g_sl_flags(); xS = g_sln() > 0 ? G_SLF[0] : 100000; xL = xE = -100000; lp = 0; );
     // the sample as clips on the track: up to START (grey), from START on, the loop while it is on. They meet at whole
     // columns: one pixel of the window each (two from 175 %)
     g_wcw = 2 * max(1, floor(g_sc / 2 + 0.25));
     g_wpA = g_wcol(xa); g_wpB = g_wcol(xb); g_wpS = clamp(g_wcol(xS), g_wpA, g_wpB);
     g_wpL = lp ? clamp(g_wcol(max(xL, xS)), g_wpS, g_wpB) : g_wpS; g_wpE = lp ? clamp(g_wcol(xE), g_wpL, g_wpB) : g_wpS;
     ty0 = floor(SY(G_TKY) + 0.5); ty1 = floor(SY(G_TKY + G_TKH) + 0.5); ts = floor(SL(5) + 0.5);
+    sl_on ? g_sl_clips(ty0, ty1, ts) : (
     k = 0; loop(4,
       q0 = k == 0 ? g_wpA : k == 1 ? g_wpS : k == 2 ? g_wpL : g_wpE; q1 = k == 0 ? g_wpS : k == 1 ? g_wpL : k == 2 ? g_wpE : g_wpB;
       q1 > q0 ? (
@@ -5387,6 +5621,7 @@ function g_wave_still() local(dest0, iw, ih, ox, oy, key, N, i, k, f, mk, cxx, b
         k == 0 ? g_mix(C_SCR, col, 0.5) : g_col(col); gfx_rect(q0, ty0, q1 - q0, ts, 1);
       );
       k += 1);
+    );
     // the waveform: a lane a channel
     src_ch > 1 ? (
       g_wave_lane(D_C0, PKM0, G_TKY + 5 + 42.75, 39, 42); g_wave_lane(D_C1, PKM0 + PKM_SZ, G_TKY + 5 + 128.25, 39, 42);
@@ -5417,6 +5652,7 @@ function g_wave_still() local(dest0, iw, ih, ox, oy, key, N, i, k, f, mk, cxx, b
       // flags (a marker that is off the screen: its flag waits at that end, dimmed)
       lineB = G_TKY + G_TKH + 2;
       g_flags();
+      sl_on ? g_sl_marks(by, lineB) : (
       i = 0; loop(3, mk = G_FL[i * 3]; f = G_FL[i * 3 + 1];
         g_wvis(f) ? (
           g_colA(C_SCR, 0.5); gfx_rect(SX(f - 2), SY(by + 7), SL(4), SL(lineB - by - 7), 1);
@@ -5431,15 +5667,24 @@ function g_wave_still() local(dest0, iw, ih, ox, oy, key, N, i, k, f, mk, cxx, b
         ) : g_mix(C_SCR, col, 0.5);
         g_fillrr(SX(cxx - 9), SY(by - 19), SL(18), SL(15), SL(4));
         i += 1);
+      );
       // zoomed in: the strip under the track is the whole sample, with the markers (the view's thumb: g_draw_playheads)
       g_vz > 1.0001 ? (
-        g_col(C_SCRDOT); g_fillrr(SX(15), SY(G_TKY + G_TKH + 4), SL(G_VW), SL(3), SL(1.5));
-        g_col(loopf); gfx_rect(SX(15 + nL * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1); gfx_rect(SX(15 + nE * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1);
-        g_col(C_SFLAG); gfx_rect(SX(15 + nS * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1);
+        g_col(C_SCRDOT); g_fillrr(SX(G_VX), SY(G_TKY + G_TKH + 4), SL(G_VW), SL(3), SL(1.5));
+        sl_on ? g_sl_strip() : (
+        g_col(loopf); gfx_rect(SX(G_VX + nL * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1); gfx_rect(SX(G_VX + nE * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1);
+        g_col(C_SFLAG); gfx_rect(SX(G_VX + nS * G_VW - 0.75), SY(G_TKY + G_TKH + 3), max(1, SL(1.5)), SL(5), 1);
+        );
       );
     );   // (!g_ovw)
     g_nvkey != wv_ver * 16777216 + nmk ? ( g_nvkey = wv_ver * 16777216 + nmk; g_nvc = 0; i = 0; loop(nmk, g_nvc += MV[i]; i += 1); );
     sprintf(#g_info, "%.2f s   %.1f kHz   %s   %d pitch marks", sec, src_sr / 1000, src_ch > 1 ? "Stereo" : "Mono", g_nvc);
+    sl_on ? (
+      k = g_sln(); sprintf(#g_info, "%.2f s   %.1f kHz   %s   ", sec, src_sr / 1000, src_ch > 1 ? "Stereo" : "Mono");
+      k == 0 ? strcat(#g_info, "No slices yet")
+      : k == 1 ? ( strcat(#g_info, "1 slice on "); strcat(#g_info, g_vtext(3, SL_KEY0)); )
+      : ( sprintf(#g_c, "%d slices on ", k); strcat(#g_info, #g_c); strcat(#g_info, g_vtext(3, SL_KEY0)); strcat(#g_info, " - "); strcat(#g_info, g_vtext(3, SL_KEY0 + k - 1)); );
+    );
     g_vz > 1.0001 ? (
       span = sec / g_vz; dec = clamp(ceil(-log10(span)) + 2, 2, 5);
       strcat(#g_info, "      View  "); strcat(#g_info, g_tfmt(g_v0 * sec, dec)); strcat(#g_info, " - "); strcat(#g_info, g_tfmt(g_v0 * sec + span, dec)); strcat(#g_info, " s");
@@ -5452,7 +5697,9 @@ function g_wave_still() local(dest0, iw, ih, ox, oy, key, N, i, k, f, mk, cxx, b
 function g_wave_texts() local(i, mk, cxx, by, sec, k, t0, t1, x) (
   g_font(10, 0); g_col(C_SCRINK);
   g_ohint = time_precise() < g_open_hint_until;
+  g_tab_labels(); g_font(10, 0); g_col(C_SCRINK);
   smp_ok ? g_text(g_ohint ? "Open Sample needs the action ToboSampler_video_sync.lua running; or drop a file here"
+    : sl_on ? "Drag: zoom / move   Double-click: add a slice   Flag: click plays, drag moves, double-click removes"
     : floor(slider125 + 0.5) == 4 ? "Drag: zoom / move   While a note sounds, drag: move the grains   Double-click: Start + play   Ctrl+click: narrow loop"
     : "Drag down / up: zoom in / out   left / right: move   Double-click: Start + play   S flag: play only   Ctrl+click: narrow loop", G_WX + 14, G_WY + G_WH - 21, G_WW - 28, 14, 2);
   !smp_ok ? (
@@ -5466,15 +5713,17 @@ function g_wave_texts() local(i, mk, cxx, by, sec, k, t0, t1, x) (
     g_rst > 0 && src_sr > 0 ? (
       g_font(9, 0); g_col(C_SCRDIS);
       sec = src_n / src_sr;
-      t0 = ceil(g_wraw(max(15, g_wxof(0))) * sec / g_rst - 0.0001); t1 = floor(g_wraw(min(15 + G_VW, g_wxof(1))) * sec / g_rst + 0.0001);
+      t0 = ceil(g_wraw(max(G_VX, g_wxof(0))) * sec / g_rst - 0.0001); t1 = floor(g_wraw(min(G_VX + G_VW, g_wxof(1))) * sec / g_rst + 0.0001);
       k = t0; loop(clamp(t1 - t0 + 1, 0, 40),
         x = g_wxof(k * g_rst / sec);
-        x < 15 + G_VW - 30 ? ( strcpy(#g_rt, g_tfmt(k * g_rst, g_rdec)); strcat(#g_rt, " s"); g_text(#g_rt, G_WX + x + 4, G_WY + G_RY + 3, 90, 11, 0); );
+        x < G_VX + G_VW - 30 ? ( strcpy(#g_rt, g_tfmt(k * g_rst, g_rdec)); strcat(#g_rt, " s"); g_text(#g_rt, G_WX + x + 4, G_WY + G_RY + 3, 90, 11, 0); );
         k += 1);
     );
     g_flags(); by = G_WY + G_RY;
     g_font(10, 0); g_col(C_FLAGINK);
+    sl_on ? g_sl_texts() : (
     i = 0; loop(3, mk = G_FL[i * 3]; cxx = G_WX + G_FL[i * 3 + 2]; g_text(mk == 1 ? "S" : mk == 2 ? "L" : "R", cxx - 9, by - 19, 18, 15, 1); i += 1);
+    );
   );
 );
 function g_draw_playheads() local(i, v, x, by, cy, n, gi, gs, mk, hot, cxx, ga, gb, gy, gw, gj, w, tx) (
@@ -5489,7 +5738,7 @@ function g_draw_playheads() local(i, v, x, by, cy, n, gi, gs, mk, hot, cxx, ga, 
     );
     // zoomed in: where the view is in the sample (the thumb of the strip under the track)
     g_vz > 1.0001 ? (
-      w = max(10, G_VW / g_vz); tx = clamp(15 + (g_v0 + 0.5 / g_vz) * G_VW - w / 2, 15, 15 + G_VW - w);
+      w = max(10, G_VW / g_vz); tx = clamp(G_VX + (g_v0 + 0.5 / g_vz) * G_VW - w / 2, G_VX, G_VX + G_VW - w);
       g_colA(g_press == 404 || (!g_press && g_hover == 404) ? C_SCRINK : C_SCRDIS, 0.85);
       g_fillrr(SX(G_WX + tx), SY(G_WY + G_TKY + G_TKH + 4), SL(w), SL(3), SL(1.5));
     );
@@ -5512,7 +5761,7 @@ function g_draw_playheads() local(i, v, x, by, cy, n, gi, gs, mk, hot, cxx, ga, 
               ga = g_wxof(clamp(gs[G_C1] / src_n, 0, 1)); gb = g_wxof(clamp((gs[G_C1] + gs[G_LEN] * gs[G_G]) / src_n, 0, 1));
               gy = cy + 14 + (gi % 8) * 7; gw = gv_w(gs);
               x = g_wxof(clamp(gs[G_RPOS] / src_n, 0, 1));
-              w = min(ga, gb); tx = max(ga, gb); w = max(w, 15); tx = min(tx, 15 + G_VW);
+              w = min(ga, gb); tx = max(ga, gb); w = max(w, G_VX); tx = min(tx, G_VX + G_VW);
               tx > w ? ( g_colA(C_ORANGE, 0.55); gfx_rect(SX(G_WX + w), SY(gy - 0.75), max(1, SL(tx - w)), max(1, SL(1.5)), 1); );
               g_wvis(x) ? ( g_col(C_ORANGE); gfx_circle(SX(G_WX + x), SY(gy), SL(1.2 + 2.3 * gw), 1, 1); );
             );
@@ -5734,6 +5983,11 @@ function g_draw_display() local(h) (
   : h == 701 ? sprintf(#g_disp, "ATTACK = %s", g_vtext(15, g_get(15)))
   : h == 702 ? ( g_vtext(16, g_get(16)); strcpy(#g_d2, #g_vt); sprintf(#g_disp, "D = %s  S = %s", #g_d2, g_vtext(17, g_get(17))); )
   : h == 703 ? sprintf(#g_disp, "RELEASE = %s", g_vtext(18, g_get(18)))
+  : (h == 407 || g_press == 407) && sl_on && (g_press == 407 ? g_sli : g_slh) >= 0 && (g_press == 407 ? g_sli : g_slh) < g_sln() ? (
+    g_si = g_press == 407 ? g_sli : g_slh; g_vtext(3, SL_KEY0 + g_si);
+    sprintf(#g_disp, "SLICE %d (%s) = %s s", g_si + 1, #g_vt, g_tfmt((SLM + sl_cur * 72)[g_si] / max(1, src_sr), g_tdec()));
+  )
+  : h == 405 || h == 406 ? strcpy(#g_disp, sl_on ? "TAB = SLICE" : "TAB = RANGE")
   : h >= 401 && h <= 403 ? (
     // (as times, as exact as the zoom tells them apart, 2026-12-13: a tenth of a per cent was 60 ms of a minute)
     h == 401 ? sprintf(#g_disp, "START = %s s", g_tfmt(g_effstart() * src_n / max(1, src_sr), g_tdec()))
@@ -5826,7 +6080,10 @@ Click: use and edit it")
   : h == 401 ? strcpy(#g_tip, "S: Start\nPress to play without moving START; drag the flag or its line to move START")
   : h == 402 ? strcpy(#g_tip, "L: Loop start\nDrag the flag or its line to move LOOP START")
   : h == 403 ? strcpy(#g_tip, "R: Loop end\nDrag the flag or its line to move LOOP END")
-  : h == 404 ? strcpy(#g_tip, "The part of the sample on the screen\nDrag to move along the sample");
+  : h == 404 ? strcpy(#g_tip, "The part of the sample on the screen\nDrag to move along the sample")
+  : h == 405 ? strcpy(#g_tip, "RANGE: The keys play the sample from START, each at its own pitch\nS, L and R on the waveform set START and the loop")
+  : h == 406 ? strcpy(#g_tip, "SLICE: The keys from middle C (C4) up play the markers, one each, at the sample's own pitch\nPITCH and FINE move that pitch; a slice ends at the next marker\nDouble-click the waveform to add a marker")
+  : h == 407 ? ( g_vtext(3, SL_KEY0 + g_slh); sprintf(#g_tip, "SLICE %d: The key %s plays it, to the next marker\nPress to play it; drag the flag or its line to move it\nDouble-click the flag to remove it", g_slh + 1, #g_vt); );
   strlen(#g_tip) > 0;
 );
 // lines of #g_tip into G_TIPL (string slots 60..67), first line split at ": "
@@ -6662,7 +6919,7 @@ function g_under(x, y) local(h, k, b) (
   !h && g_page && x >= G2AX && x < G2AX + G2AW && y >= G2AY && y < G2AY + G2AH ? h = 637;   // (the ARP display: the ARP view)
   !h ? ( k = 0; loop(G_NKN, g_kshown(k) ? ( g_kgeo(k); !h && x >= g_kcx - g_kw / 2 && x < g_kcx + g_kw / 2 && y >= g_kcy - g_kr - 22 && y < g_kcy + g_kr + 22 ? h = 100 + k; ); k += 1); );
   !h && x >= G_WX && x < G_WX + G_WW && y >= G_WY && y < G_WY + G_WH ? (
-    g_ovon() ? h = g_ov_hit(x, y) : ( h = 400; smp_ok ? ( b = g_whit(x - G_WX, y - G_WY); b ? h = 400 + b; ); ); );
+    g_ovon() ? h = g_ov_hit(x, y) : ( h = 400; b = smp_ok ? g_whit(x - G_WX, y - G_WY) : g_tabhit(x - G_WX, y - G_WY); b ? h = 400 + b; ); );
   !h && g_kb && x >= 12 && x < 1140 && y >= 632 && y < 740 ? h = 500;
   h;
 );
@@ -6697,6 +6954,7 @@ file_string(0, #ld_path);
 file_var(0, g_anim_off);
 file_avail(0) >= 0 ? ( file_avail(0) > 0 ? file_var(0, vid_n); ) : file_var(0, vid_n);   // video tracks (added 2026-11-24)
 vid_n = max(1, min(16, floor(vid_n + 0.5)));
+file_avail(0) >= 0 ? ( sl_on = 0; memset(SLM + sl_cur * 72, 0, 72); sl_wipe = 0; );   // (a state from before the slices: none; what is read belongs to its file)
 file_avail(0) >= 0 ? (
   file_avail(0) > 0 ? ( ser_v = 0; file_var(0, ser_v); ser_v >= 3 ? ( file_mem(0, CVG + cv_cur * 128, 128); );
                          ser_v >= 4 ? ( file_mem(0, ARPS, 12 * 48 + 16 + 12 * 64 * 6); );
@@ -6705,9 +6963,11 @@ file_avail(0) >= 0 ? (
                          ser_v >= 7 ? file_mem(0, TBP, 32) : memset(TBP, 0, 32);
                          ser_v >= 8 ? ( file_mem(0, TBC, 32); file_mem(0, TBG, 544); ) : ( memset(TBC, 0, 32); memset(TBG, 0, 544); );
                          ser_v >= 9 ? file_mem(0, TBCR, 32) : memset(TBCR, 0, 32);
-                         ser_v == 9 ? ( i = 0; loop(3072 / 6 * 2, TBL[floor(i / 2) * 6 + 2 + (i % 2) * 2] == 67 ? TBL[floor(i / 2) * 6 + 3 + (i % 2) * 2] *= 4096; i += 1); ); );   // (C: 3 digits -> 6)
-) : ( ser_v = 10; file_var(0, ser_v); file_mem(0, CVG + cv_cur * 128, 128); file_mem(0, ARPS, 12 * 48 + 16 + 12 * 64 * 6); file_mem(0, LFOG + lfo_cur * 128, 128); file_mem(0, TBL, 3072); file_mem(0, TBP, 32);
-    file_mem(0, TBC, 32); file_mem(0, TBG, 544); file_mem(0, TBCR, 32); );
+                         ser_v == 9 ? ( i = 0; loop(3072 / 6 * 2, TBL[floor(i / 2) * 6 + 2 + (i % 2) * 2] == 67 ? TBL[floor(i / 2) * 6 + 3 + (i % 2) * 2] *= 4096; i += 1); );   // (C: 3 digits -> 6)
+                         ser_v >= 11 ? ( file_var(0, sl_on); file_mem(0, SLM + sl_cur * 72, 72); sl_on = sl_on > 0.5; slice_tidy(SLM + sl_cur * 72); ); );
+) : ( ser_v = 11; file_var(0, ser_v); file_mem(0, CVG + cv_cur * 128, 128); file_mem(0, ARPS, 12 * 48 + 16 + 12 * 64 * 6); file_mem(0, LFOG + lfo_cur * 128, 128); file_mem(0, TBL, 3072); file_mem(0, TBP, 32);
+    file_mem(0, TBC, 32); file_mem(0, TBG, 544); file_mem(0, TBCR, 32);
+    file_var(0, sl_on); file_mem(0, SLM + sl_cur * 72, 72); );
 lfo_bk = -1;   // (bake the loaded shapes)
 // (both copies the same after a load)
 i = 0; loop(128, CVG[(1 - cv_cur) * 128 + i] = CVG[cv_cur * 128 + i]; i += 1);
@@ -6739,6 +6999,7 @@ gmem[100] != ld_req_seen ? (
   ld_req_seen > 0 && (gmem[99] == 0 || gmem[99] == inst_id) ? (   // (0: for every instance, as the tests ask)
     #ld_path = ""; i = 0;
     while (gmem[101 + i] > 0 && i < 4095) ( str_setchar(#ld_path, i, gmem[101 + i]); i += 1; );
+    sl_wipe = strcmp(#ld_path, #ld_ok) != 0;   // (SLICE: another file: its markers go once it is in)
     load_begin();
   );
 );
@@ -6752,18 +7013,21 @@ ld_stage > 0 && ld_served >= ld_req_n ? (
 );
 
 read_params();
-smp_ver != seen_ver ? ( all_voices(1); seen_ver = smp_ver; has_last = 0; i = 0; loop(16, VSH[i] = -1; i += 1); );
+smp_ver != seen_ver ? ( all_voices(1); seen_ver = smp_ver; has_last = 0; i = 0; loop(16, VSH[i] = -1; i += 1);
+  // (SLICE: the markers were another file's. Not after a project or a preset was read: those are this file's)
+  sl_wipe ? ( sl_wipe = 0; memset(SLM + (1 - sl_cur) * 72, 0, 72); sl_cur = 1 - sl_cur; ); );
 smp_ok ? block_consts();
 i = 0; loop(NV, smp_ok ? voice_begin(i); i += 1);
 
 // a file dropped on the panel
-drop_req != drop_seen ? ( drop_seen = drop_req; strcpy(#ld_path, #drop_path); load_begin(); );
+drop_req != drop_seen ? ( drop_seen = drop_req; strcpy(#ld_path, #drop_path); sl_wipe = strcmp(#ld_path, #ld_ok) != 0; load_begin(); );
 // the panel's queue: notes of the on-screen keyboard, the preview of a click on the waveform
 while (gq_r < gq_w) (
   qq = GQ + (gq_r % 1024) * 4;
   qq[0] == 1 ? ( KDOWN[qq[1]] = 1; KCH[qq[1]] = -1; smp_ok ? key_on(qq[1], qq[2] / 127); )
   : qq[0] == 2 ? ( KDOWN[qq[1]] = 0; smp_ok ? key_off(qq[1]); )
-  : qq[0] == 3 ? ( smp_ok ? ( note_on(p_root, 0.8); last_voice >= 0 ? grp_mark(last_voice, F_PREVIEW); ); )
+  : qq[0] == 3 ? ( smp_ok ? ( sl_req = qq[1] - 1; q_ser = serial_ctr; note_on(p_root, 0.8); sl_req = -1;   // (qq[1]: a slice's number + 1, 0 = from START)
+                              serial_ctr != q_ser && last_voice >= 0 ? grp_mark(last_voice, F_PREVIEW); ); )
   : qq[0] == 4 ? ( i = 0; loop(NV, vv = vbase(i); vv[F_PREVIEW] && vv[F_ACT] && vv[F_GATED] ? voice_release(vv); i += 1); );
   gq_r += 1;
 );
@@ -6867,6 +7131,7 @@ gmem[11] = ld_err; gmem[12] = st_nv;
 // (tests) the longest @block so far in ms, failed loads, the output peak of the last block, a NaN seen
 blk_ms = (time_precise() - blk_t0) * 1000; gmem[60] = max(gmem[60], blk_ms); gmem[61] = ld_fail; gmem[62] = out_pk; gmem[63] = out_nan; out_pk = 0;
 kd_sum = 0; i = 0; loop(128, kd_sum += KDOWN[i]; i += 1); gmem[65] = kd_sum;
+gmem[21000] = sl_on; gmem[21001] = slice_count(); i = 0; loop(SLN, gmem[21002 + i] = (SLM + sl_cur * 72)[i]; i += 1);   // (tests) SLICE: on, how many, the markers' frames (gmem[21000..21065])
 // ---- the video bake: a recording pass (a script arms it in gmem, then runs a dry-run render)
 // gmem[82] pass id (0 = off), the grid is REC_HZ points a second of project time; at each point, gmem[REC_B + 2k] =
 // pass id, gmem[REC_B + 2k + 1] = read position (s of the file) of the newest sounding voice, or -1 while silent.
@@ -7103,7 +7368,7 @@ g_downL || g_downR ? (
     : g_h == 1201 ? ( g_dbl ? g_pat_acc(g_pcol(g_mx)); )
     : g_h == 1203 ? ( g_dbl ? g_pat_strum(g_pcol(g_mx)); )
     : ( g_press = g_h; g_drag_y0 = g_my; g_drag_n0 = g_prow0; );
-  ) : g_downL && g_h >= 200 && g_h < 300 ? ( g_press = g_h; )
+  ) : g_downL && g_h >= 200 && g_h < 300 ? ( sl_on && g_h == 201 ? g_notify(g_needs_n(15)) : g_press = g_h; )   // (LOOP: not while the SLICE tab is on)
   : g_downL && (g_h == 619 || (g_h >= 621 && g_h <= 625) || (g_h >= 630 && g_h <= 632) || g_h == 636 || g_h == 637) ? ( g_press = g_h; )
   : g_downL && g_h >= 300 && g_h < 305 ? ( g_press = g_h; )
   : g_downL && g_h == 600 ? (
@@ -7128,12 +7393,29 @@ g_downL || g_downR ? (
     g_my >= G_POPY + 202 && g_my < G_POPY + 224 ? ( g_set(149, slider124 > 0.5 ? 0 : 1, 0); g_end(149); g_notify(slider124 > 0.5 ? "ANTI-ALIAS = ON" : "ANTI-ALIAS = OFF"); );
   )
   : g_downL && g_h >= 400 && g_h < 500 ? (
-    !smp_ok ? ( gmem[99] = inst_id; gmem[80] += 1; g_open_asked = g_now; )
-    : g_ctrl ? g_narrow_loop(g_mx - G_WX)
+    g_h == 405 || g_h == 406 ? ( g_sl_tab(g_h == 406); g_press = g_h; )
+    : !smp_ok ? ( gmem[99] = inst_id; gmem[80] += 1; g_open_asked = g_now; )
+    : g_ctrl && !sl_on ? g_narrow_loop(g_mx - G_WX)
     : (
       g_wd = g_h - 400; g_wl = g_mx - G_WX; g_grab_x = g_mx; g_grab_y = g_my; g_wmoved = 0;
       g_wd == 0 && g_gscrub() ? (
         g_press = 450; g_gpos_set(g_wnorm(g_wl) * 100, 1);   // (the grains go where the pointer is)
+      ) : g_wd == 0 && sl_on && g_dbl && g_wclick_ok && abs(g_mx - g_wclick_x) < 5 && abs(g_my - g_wclick_y) < 5 ? (
+        // SLICE: a double click on the waveform puts a marker there and plays its slice; held, it is dragged on
+        g_wclick_ok = 0; g_sl_last = -1;
+        g_sli = g_sl_add(g_wnorm(g_wl) * src_n);
+        g_sli >= 0 ? ( g_send(3, g_sli + 1, 0); g_previewing = 1; g_press = 407; g_grab_off = 0; g_wmoved = 1; )
+        : ( sprintf(#g_m, "%d SLICES AT MOST", SLN); g_notify(#g_m); );
+      ) : g_wd == 7 ? (
+        // SLICE: a marker, by its flag or its line: it plays, and moves when dragged. A double click on its flag removes it
+        g_sli = g_slh;
+        g_dbl && g_slflag && g_sli == g_sl_last ? (
+          g_sl_del(g_sli); g_sl_last = -1; g_press = 408; sprintf(#g_m, "SLICE %d REMOVED", g_sli + 1); g_notify(#g_m);
+        ) : (
+          g_press = 407; g_sl_last = g_slflag ? g_sli : -1;
+          g_v = G_SLF[g_sli * 2]; g_grab_off = g_wl - (g_wvis(g_v) ? g_v : G_SLF[g_sli * 2 + 1]);
+          g_send(3, g_sli + 1, 0); g_previewing = 1;
+        );
       ) : g_wd == 0 && g_dbl && g_wclick_ok && abs(g_mx - g_wclick_x) < 5 && abs(g_my - g_wclick_y) < 5 ? (
         // a double click on the waveform: START goes there and plays; held, it is dragged on
         // [until 2026-12-13 a single click did this: a press now takes hold of the view]
@@ -7148,7 +7430,7 @@ g_downL || g_downR ? (
         g_press = 410; g_va_n = g_wraw(g_wl); g_wclick_x = g_mx; g_wclick_y = g_my; g_wclick_ok = 1;
       ) : g_wd == 4 ? (
         // the strip under the track: the view's thumb is dragged; a press beside it brings the view there first
-        g_press = 404; g_v = (g_wl - 15) / G_VW;
+        g_press = 404; g_v = (g_wl - G_VX) / G_VW;
         abs(g_v - (g_v0 + 0.5 / g_vz)) > max(5 / G_VW, 0.5 / g_vz) ? g_v0 = clamp(g_v - 0.5 / g_vz, 0, 1 - 1 / g_vz);
         g_grab_off = g_v - g_v0;
       ) : (
@@ -7194,18 +7476,22 @@ g_L && g_press ? (
       g_va_n = g_wraw(g_mx - G_WX);      // (at an end of the sample or of the zoom the view stops: the hold is taken anew)
     );
   ) : g_press == 404 ? (
-    g_v0 = clamp((g_mx - G_WX - 15) / G_VW - g_grab_off, 0, 1 - 1 / g_vz);
-  ) : g_press >= 401 && g_press <= 403 ? (
+    g_v0 = clamp((g_mx - G_WX - G_VX) / G_VW - g_grab_off, 0, 1 - 1 / g_vz);
+  ) : (g_press >= 401 && g_press <= 403) || g_press == 407 ? (
     g_wl = g_mx - G_WX;
-    g_mx != g_grab_x ? g_wmoved = 1;
+    // (a slice's marker waits until the pointer has left the place of the press: a double click on its flag removes
+    // it, and a hand is never quite still between the two; it then goes on from where it stood)
+    g_press == 407 ? ( !g_wmoved && abs(g_mx - g_grab_x) > 2 ? ( g_wmoved = 1; g_grab_off += g_mx - g_grab_x; ); )
+    : g_mx != g_grab_x ? g_wmoved = 1;
     g_wmoved ? (
       // held at an end of the screen, the view moves along with the marker
-      g_wl < 23 ? g_v0 = clamp(g_v0 - min(60, 23 - g_wl) * 12 * g_fdt / (G_VW * g_vz), 0, 1 - 1 / g_vz)
-      : g_wl > 7 + G_VW ? g_v0 = clamp(g_v0 + min(60, g_wl - 7 - G_VW) * 12 * g_fdt / (G_VW * g_vz), 0, 1 - 1 / g_vz);
-      g_wn = g_wnorm(clamp(g_wl - g_grab_off, 15, 15 + G_VW));
+      g_wl < G_VX + 8 ? g_v0 = clamp(g_v0 - min(60, G_VX + 8 - g_wl) * 12 * g_fdt / (G_VW * g_vz), 0, 1 - 1 / g_vz)
+      : g_wl > G_VX - 8 + G_VW ? g_v0 = clamp(g_v0 + min(60, g_wl - G_VX + 8 - G_VW) * 12 * g_fdt / (G_VW * g_vz), 0, 1 - 1 / g_vz);
+      g_wn = g_wnorm(clamp(g_wl - g_grab_off, G_VX, G_VX + G_VW));
       // (the loop's ends stay 64 frames apart at least: 0.2 % of the sample until 2026-12-13, 5,760 frames of a minute)
       g_mgap = min(0.002, 64 / max(1, src_n));
-      g_press == 401 ? ( g_v = min(g_wn, g_startlimit()); g_v !== slider6 ? g_set(5, g_v, 1); )
+      g_press == 407 ? ( g_sl_last = -1; g_sl_move(g_sli, g_wn * src_n); )
+      : g_press == 401 ? ( g_v = min(g_wn, g_startlimit()); g_v !== slider6 ? g_set(5, g_v, 1); )
       : g_press == 402 ? ( g_ot = g_get(g_dl == 8 ? 9 : 8); g_v = g_usable(clamp(min(g_wn, g_ot - g_mgap), 0, 1), 1, g_ot, g_get(g_dl)); g_v !== g_get(g_dl) ? g_set(g_dl, g_v, 1); )
       : ( g_ot = g_get(g_dl == 8 ? 9 : 8); g_v = g_usable(clamp(max(g_wn, g_ot + g_mgap), 0, 1), 0, g_ot, g_get(g_dl)); g_v !== g_get(g_dl) ? g_set(g_dl, g_v, 1); );
     );
@@ -7334,7 +7620,7 @@ g_upL && g_press ? (
   g_press = 0;
 );
 // the wheel over the sample zooms on the place under the pointer; with Shift (or sideways) it moves along the sample
-(g_wheel != 0 || g_hwheel != 0) && g_hover >= 400 && g_hover <= 404 && !g_press && smp_ok && !g_ovon() ? (
+(g_wheel != 0 || g_hwheel != 0) && ((g_hover >= 400 && g_hover <= 404) || g_hover == 407) && !g_press && smp_ok && !g_ovon() ? (
   g_shkey || g_hwheel != 0 ? g_v0 = clamp(g_v0 - ((g_shkey ? g_wheel : 0) + g_hwheel) / 120 * 0.12 / g_vz, 0, 1 - 1 / g_vz)
   : g_vset(g_vz * exp(g_wheel / 120 * 0.3), g_wraw(g_mx - G_WX), g_mx - G_WX);
 );
@@ -7423,7 +7709,7 @@ g_pk_step();
 smp_ver != g_vsrc ? ( g_vsrc = smp_ver; g_vz = 1; g_v0 = 0; );      // another sample: all of it on the screen
 g_vz = clamp(g_vz, 1, g_vzmax()); g_v0 = clamp(g_v0, 0, 1 - 1 / g_vz);
 g_wsig = g_ovw * 41 + slider6 * 7 + slider9 * 11 + slider10 * 13 + (slider8 > 0.5) * 17 + wv_ver * 19 + smp_ok * 23 + g_sc * 29 + g_ox * 31 + g_oy * 37 + nmk
-  + g_pk_ok * 43 + g_pk_ver * 47;
+  + g_pk_ok * 43 + g_pk_ver * 47 + g_sl_sig() * 53;
 g_wsig !== g_wsig_seen || g_wave_dirty || g_vz !== g_vz_seen || g_v0 !== g_v0_seen ? (
   g_wave_still(); g_wsig_seen = g_wsig; g_wave_dirty = 0; g_vz_seen = g_vz; g_v0_seen = g_v0;
 );
@@ -7432,7 +7718,7 @@ gfx_x = g_wpx0; gfx_y = g_wpy0; gfx_blit(11, 1, 0);
 g_ovon() ? (
   g_col(C_SCR); g_fillrr(SX(G_WX + 0.5), SY(G_WY + 0.5), SL(G_WW - 1), SL(G_WH - 1), SL(9.5));
   gfx_a = 0.2; gfx_x = g_wpx0; gfx_y = g_wpy0; gfx_blit(11, 1, 0); gfx_a = 1;
-) : g_draw_playheads();
+) : ( g_sl_dyn(); g_draw_playheads(); );
 
 // ---- everything else ----
 g_draw_display();
@@ -7440,6 +7726,7 @@ g_draw_buttons();
 g_draw_page2();
 g_draw_v2();
 g_k = 0; loop(G_NSW, g_sshown(g_k) ? g_draw_switch(g_k); g_k += 1);
+g_sl_veil();
 g_k = 0; loop(G_NKN, g_kshown(g_k) ? g_draw_knob(g_k); g_k += 1);
 g_draw_etag();
 g_box_k >= 0 ? g_draw_box();
@@ -7465,6 +7752,7 @@ g_draw_buttons();
 g_draw_page2();
 g_draw_v2();
 g_k = 0; loop(G_NSW, g_sshown(g_k) ? g_draw_switch(g_k); g_k += 1);
+g_sl_veil();
 g_k = 0; loop(G_NKN, g_kshown(g_k) ? g_draw_knob(g_k); g_k += 1);
 g_draw_etag();
 g_box_k >= 0 ? g_draw_box();

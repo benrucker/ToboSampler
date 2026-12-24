@@ -130,8 +130,8 @@ int main(int argc, char **argv)
       for (int i = 0; i < 60; ++i) { my = 388 - i; block(); s.add(frame()); } mb = 0; frame(); s.print("START knob turning"); }
     { Stat s; mx = 944; my = 388; mb = 0; frame(); mb = 1; frame();
       for (int i = 0; i < 60; ++i) { my = 388 - i; block(); s.add(frame()); } mb = 0; frame(); s.print("VOLUME knob turning"); }
-    { Stat s; mx = 410; my = 28; mb = 0; frame(); frame(); mb = 1; frame();
-      for (int i = 0; i < 60; ++i) { mx = 410 + i; block(); s.add(frame()); } mb = 0; frame(); s.print("L flag dragged"); }
+    { Stat s; mx = 424; my = 28; mb = 0; frame(); frame(); mb = 1; frame();
+      for (int i = 0; i < 60; ++i) { mx = 424 + i; block(); s.add(frame()); } mb = 0; frame(); s.print("L flag dragged"); }
     // the sample view: a drag down zooms in (20 a doubling), sideways moves along the sample; the wheel zooms too
     {
         const double start0 = e.sliderValue(5);
@@ -140,8 +140,8 @@ int main(int argc, char **argv)
         printf("      (zoom %.0f, view from %.4f of the sample)\n", e.readVar("g_vz"), e.readVar("g_v0"));
         { Stat s; mx = 600; my = 140; mb = 0; frame(); frame(); mb = 1; frame();
           for (int i = 0; i < 60; ++i) { mx = 600 + (i < 30 ? -i : i - 60) * 9; block(); s.add(frame()); } mb = 0; frame(); s.print("zoomed view moved by a drag"); }
-        { Stat s; mx = 27; my = 21; mb = 0; frame(); frame(); mb = 1; frame();
-          for (int i = 0; i < 60; ++i) { mx = 27 + i * 6; block(); s.add(frame()); } mb = 0; frame(); s.print("S flag dragged in the zoomed view"); }
+        { Stat s; mx = 48; my = 21; mb = 0; frame(); frame(); mb = 1; frame();
+          for (int i = 0; i < 60; ++i) { mx = 48 + i * 6; block(); s.add(frame()); } mb = 0; frame(); s.print("S flag dragged in the zoomed view"); }
         { Stat s; mx = 600; my = 140; mb = 0; frame(); frame();
           for (int i = 0; i < 60; ++i) { wheel = (i < 30 ? -1 : 1) * 60.0 / 256; block(); s.add(frame()); } s.print("view zoomed by the wheel"); }
         mx = 600; my = 140; wheel = -200; frame();      // all of the sample on the screen again, START where it was

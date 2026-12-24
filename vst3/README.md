@@ -4,7 +4,7 @@ How to use the plug-in is in the [readme at the top of the repository](../README
 
 Bebo Sampler is [TOBO SAMPLER](https://github.com/tobokegao/ToboSampler) as a VST3 instrument. The original's JSFX runs
 inside the plug-in with [ysfx](https://github.com/JoepVanlier/ysfx): the sound code is `ToboSampler.jsfx` at the top of
-this repository, unchanged. Its panel is drawn by the same code with a dark theme, and a VIDEO dock beside it stands in
+this repository, run as it is (the build changes only the panel's theme). Its panel is drawn by the same code with a dark theme, and a VIDEO dock beside it stands in
 for REAPER's Video window. See [THIRD_PARTY.md](THIRD_PARTY.md) for credits and licences (AGPL-3.0, as the original).
 
 ## Building (Windows)
@@ -62,7 +62,11 @@ every parameter a project knows keeps its place (`Processor.cpp`).
 - `tobo_viewtest <ToboSampler.jsfx> [folder]`: checks the sample view without a window. It writes a minute of a beat,
   loads it, moves the pointer as a hand would, and checks the zoom (drag and wheel), the move along the sample, the
   flags and lines of S, L and R, START put on the first sample of a snare (and that a note then begins with it),
-  and the time a frame takes while dragging. It prints each check and exits with 0 when all of them pass.
+  and the time a frame takes while dragging. Then the slices: the two tabs, markers put, moved and removed with the
+  pointer, which key plays which slice and where it stops (by the place of the playing head and by what is heard), that
+  nothing of the next slice is heard in any engine, the pitch of a slice (PITCH, also while it sounds: the test's second
+  file is a sine, and its pitch is measured), and that the state keeps the markers. It prints each check and exits
+  with 0 when all of them pass.
 - `tobo_mpetest <ToboSampler.jsfx> [folder] [ref=<a ToboSampler.jsfx from before MPE>]`: plays the sampler the MIDI an
   MPE host sends and measures the pitches that come out. It writes a sine, loads it, and checks the zone (RPN 6, in
   the order a VST3 host may send it too), that a member channel's pitch bend moves its own note only, the master

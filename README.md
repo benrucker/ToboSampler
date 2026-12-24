@@ -7,13 +7,14 @@
 Bebo Sampler is a VST3 sampler for Ableton Live 11 and later, made mainly for YTPMV (and oto-MAD) videos: load an audio or video file, play it from the keyboard, and the VIDEO dock in the plug-in window shows the part of the video that is playing. When the part is right, capture a pass of the song and export it as an MP4.
 
 The port is of TOBO SAMPLER 0.1.2, which itself started from [OtoSampler](https://github.com/tempma1n/OtoSampler) V1.2 by tempma1n (AGPL-3.0).
-The sound is the original's: the plug-in runs the original's `ToboSampler.jsfx` inside itself, with its sound code unchanged. The panel has every control of the original in the same place, in a dark theme (the build changes only the panel's colours, pictures and a few texts).
+The sound is the original's: the plug-in runs the original's `ToboSampler.jsfx` inside itself. The panel has every control of the original in the same place, in a dark theme (the build changes only the panel's colours, pictures and a few texts). One thing is added to the original's sound code here: [slice mode](#controls).
 Live has no video window that a plug-in can drive, so the plug-in has a preview and an export of its own.
 
 - Five engines: TAPE (as recorded), VOICE (pitch without changing the speed, PSOLA), BEATS (slices that follow Live's tempo), SPECTRAL (for chords and pads) and GRAIN (granular).
 - A filter with eight models, envelopes for the level, filter and pitch, vibrato, two LFOs and unison of up to 16 voices.
 - An arpeggiator with 12 slots, a pattern editor with strumming, and a step table in the style of a tracker.
 - Video: the VIDEO dock follows the part of the video the sampler is playing. Several notes can each get a cell of their own (in a grid of the columns and rows you choose), and each new note can flip or turn its video. A sampler's picture can be moved and sized in the frame. The samplers of a Live Set are layered into one picture, and one compositor window shows them all, to place each of them by hand. The opacity of each layer and of the whole picture can be automated. A capture of a pass exports as an MP4 (H.264 + AAC).
+- Slice mode: markers on the waveform cut the sample into up to 64 slices, and the keys from middle C up play them one by one.
 - A waveform drawn as clips on a timeline track, cut at its S, L and R flags, with a ruler and a playhead for each voice, which zooms in down to single samples, tooltips on every control, an on-screen keyboard, and a window that can be resized.
 
 Neither Tobokegao nor tempma1n made this port. Please do not send them questions or bug reports about it.
@@ -76,6 +77,9 @@ To install by hand, copy the whole `Bebo Sampler.vst3` folder: it holds the plug
 - Waveform: drag down to zoom in and up to zoom out, and drag left or right to move along the sample. The place under the pointer stays under it, so point at a hit and drag down until its first samples can be seen (zoomed in all the way, each sample is a dot). The mouse wheel zooms as well, and Shift + wheel or a sideways wheel moves along the sample. While zoomed in, a strip under the waveform shows which part of the sample is on the screen, and it can be dragged. A new sample is shown whole.
 - Double-click the waveform to set START there and play from it; keep the button down to drag START on. Ctrl+click sets a loop of one period (one cycle of the waveform) at that point and turns LOOP on. The periods come from the pitch marks found when the sample loads (their count is shown under the waveform). A loop is at least 64 samples long, so a high-pitched sample gets a loop of two or more periods. Sounds without a clear pitch, such as noise or drums, have no reliable marks.
 - Flags: click S to play without moving START. Drag S, L or R, by the flag or by its line on the waveform, to move START, the loop start or the loop end. The display shows the time while dragging. A flag whose marker is outside the view waits at that end of the view, dimmed; drag it to bring the marker in. Hold a marker at an end of the view and the view moves along. L and R snap to the nearest pitch mark. A note plays from START and then repeats the loop, so put S on L to hear only the loop.
+- Tabs: the two tabs at the left of the waveform choose what it is for. RANGE is the view described above, with START and the loop. SLICE cuts the sample into slices, and the keys play them one by one.
+- SLICE: double-click the waveform to put a marker there; keep the button down to drag it on. A slice runs from its marker to the next one, and the slices are numbered in the order of their time. Middle C (C4 in the plug-in, C3 in Live's piano roll) plays slice 1, the key above it slice 2, and so on, for up to 64 slices. A slice sounds while its key is held and stops at the next marker; the last slice runs to the end of the sample. Keys below middle C and keys above the last slice play nothing. Click a marker's flag to hear its slice, drag the flag or its line on the waveform to move it (it stops before its neighbours, so the slices keep their keys), and double-click the flag to remove it.
+- Every slice plays at the sample's own pitch, whichever key it is on. PITCH and FINE (and the pitch wheel) move the pitch of all slices, also while one sounds: automate Pitch (st) to repitch them. ROOT KEY is not used. The engine, the envelopes, the filter, the LFOs and unison work on a slice as on any note. START, LOOP and XFADE are not used in SLICE and are dimmed. The tab and the markers are saved with the Live Set and with presets; loading another file removes the markers.
 - Envelope graphs: drag their points. Hold Shift for fine steps, or double-click a point to reset it.
 - The keyboard button shows the on-screen keyboard. The options button holds ANIMATIONS, VIDEO TRACKS and NOTE TURN, POLY, STEAL, SAME NOTE and ANTI-ALIAS, and PRESSURE and SLIDE (see [MPE](#mpe)).
 - Resizing the window scales the whole interface. The strip between the panel and the VIDEO dock folds the dock away.
@@ -273,6 +277,7 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
 - Each instance is a layer with its own place, opacity and blend, set in its STACK section, and its own position and size in the frame, set in its LAYOUT section or in the compositor window. In REAPER, the instances share one video window and the tracks' order decides.
 - The look: a dark theme with coloured labels, and a logo of its own. A click on the logo opens an About card that credits TOBO SAMPLER and OtoSampler and links to them.
 - Settings do not move between the two: a REAPER project's TOBO SAMPLER settings cannot be loaded in Live, or the other way round.
+- Slice mode (the SLICE tab of the waveform) is new here: TOBO SAMPLER 0.1.2 does not have it.
 
 ## Troubleshooting
 
@@ -295,13 +300,14 @@ In the options, NOTE TURN makes each new note mirror its video (FLIP) or turn it
   - `src/plugin`: the VST3, its window, the panel, the VIDEO dock and the compositor window.
   - `src/video`: the preview, the capture and the export.
   - `tools/make_theme.py`: makes the dark theme from the original's panel during the build.
-  - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos; `tobo_viewtest` checks the sample view's zoom and flags (see [vst3/README.md](vst3/README.md)).
+  - `tests/`: test programs. `tobo_plugintest` runs the plug-in with a media file, clicks through its window and writes pictures and exported videos; `tobo_viewtest` checks the sample view's zoom and flags, and the slices (see [vst3/README.md](vst3/README.md)).
   - `fetch_deps.cmd`, `build.cmd`, `install.cmd`: the scripts under [Installation](#installation).
   - `THIRD_PARTY.md`: the libraries in the plug-in and their licences.
 - `ToboSampler.jsfx`, `gfx/`: the original plug-in and its pictures. Bebo Sampler runs this file and makes its theme from these pictures.
 - `ToboSampler_video_sync.lua`, `ToboSampler_render_video.lua`, `ToboSampler_sync_at_startup.lua`, `tools/`: the original's scripts for REAPER and for its releases. Bebo Sampler does not use them.
 - `README_ja.md`: the original's readme, in Japanese.
 - `docs/`: the pictures in the readmes.
+- `TODO.md`: what is planned and not built yet.
 
 ## Credits
 
